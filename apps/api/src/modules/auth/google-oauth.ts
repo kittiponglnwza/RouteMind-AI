@@ -62,6 +62,8 @@ export function resolveRequestOrigin(req?: RequestLike): string {
 export function resolveGoogleRedirectUri(req?: RequestLike): string {
   const configured = config().redirectUri;
   if (configured) return configured;
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost) return `https://${prodHost}/api/auth/google/callback`;
   return `${resolveRequestOrigin(req)}/api/auth/google/callback`;
 }
 

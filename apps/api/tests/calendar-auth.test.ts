@@ -237,5 +237,22 @@ describe('Unified Login (Email/Password + Google OAuth) & Calendar Scheduling AP
     expect(badCallback.statusCode).toBe(302);
     expect(String(badCallback.headers.location)).toContain('googleAuth=failed');
     expect(String(badCallback.headers.location)).toContain('reason=state_mismatch');
+
+    // Preview deployment URL automatically bounces to canonical production host before OAuth
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = 'routemindai-chi.vercel.app';
+    try {
+      const previewStart = await app.inject({
+        method: 'GET',
+        url: '/api/auth/google',
+        headers: {
+          host: 'routemind-abc123-topzs-projects.vercel.app',
+          'x-forwarded-proto': 'https',
+        },
+      });
+      expect(previewStart.statusCode).toBe(302);
+      expect(previewStart.headers.location).toBe('https://routemindai-chi.vercel.app/api/auth/google');
+    } finally {
+      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    }
   });
 });

@@ -413,6 +413,22 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         error: 'ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET บนเซิร์ฟเวอร์',
       });
     }
+    const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+    const requestHost =
+      (Array.isArray(req.headers['x-forwarded-host'])
+        ? req.headers['x-forwarded-host'][0]
+        : req.headers['x-forwarded-host']
+      )?.split(',')[0]?.trim() ||
+      (Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host)?.trim() ||
+      '';
+    if (
+      !process.env.GOOGLE_REDIRECT_URI?.trim() &&
+      prodHost &&
+      requestHost &&
+      requestHost.toLowerCase() !== prodHost.toLowerCase()
+    ) {
+      return reply.redirect(`https://${prodHost}/api/auth/google`);
+    }
     const state = makeGoogleOAuthState();
     const redirectUri = resolveGoogleRedirectUri(req);
     reply.header('Set-Cookie', googleStateCookie(state, isGoogleOAuthSecure(req)));
