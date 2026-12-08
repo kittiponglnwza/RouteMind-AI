@@ -4,6 +4,9 @@
   "type": "module",
   "private": true,
   "description": "AI Job Hunter & Smart Route Planner — Modular Monolith + React UI/UX Pro Max",
+  "engines": {
+    "node": "22.x"
+  },
   "workspaces": [
     "packages/*",
     "apps/*"

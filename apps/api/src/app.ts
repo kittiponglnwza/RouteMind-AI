@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { ZodError } from 'zod';
 import {
@@ -62,9 +63,19 @@ const DEFAULT_FALLBACK_ORIGIN = {
 };
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
-  const dbPath =
-    options.dbPath ?? path.resolve(process.cwd(), 'data', 'routemind.sqlite');
-  const db = createDatabase(dbPath);
+  const defaultDbPath = process.env.ROUTEMIND_DB_PATH
+    ? process.env.ROUTEMIND_DB_PATH
+    : process.env.VERCEL
+    ? path.join(os.tmpdir(), 'routemind.sqlite')
+    : path.resolve(process.cwd(), 'data', 'routemind.sqlite');
+  const dbPath = options.dbPath ?? defaultDbPath;
+
+  let db: ReturnType<typeof createDatabase>;
+  try {
+    db = createDatabase(dbPath);
+  } catch {
+    db = createDatabase(':memory:');
+  }
   seedDatabase(db);
 
   const app = Fastify({ logger: false });
