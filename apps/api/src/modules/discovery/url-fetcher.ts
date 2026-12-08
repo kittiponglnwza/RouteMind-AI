@@ -1,3 +1,4 @@
+import { isSafeExternalHttpUrl } from '@routemind/shared';
 import { extractJobContentFromHtml, type HtmlExtractedHints } from '../ai-parser/parser.js';
 
 export interface UrlFetchResult {
@@ -8,22 +9,22 @@ export interface UrlFetchResult {
 }
 
 export async function fetchJobTextFromUrl(sourceUrl: string): Promise<UrlFetchResult> {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(sourceUrl);
-  } catch {
+  const safety = isSafeExternalHttpUrl(sourceUrl);
+  if (!safety.valid) {
     return {
       ok: false,
       requiresManualText: true,
-      platformWarning: 'รูปแบบ URL ไม่ถูกต้อง กรุณาตรวจสอบลิงก์อีกครั้ง',
+      platformWarning: safety.reason ?? 'ไม่อนุญาตให้เข้าถึง URL นี้',
       extracted: null,
     };
   }
 
+  const parsedUrl = new URL(sourceUrl.trim());
   const host = parsedUrl.hostname.toLowerCase();
+
   if (host.includes('facebook.com') || host.includes('fb.com')) {
-    // Respect README §3.1 & §9.3: Do not pretend unrestricted Facebook scraping works without Graph API permissions.
-    if (!process.env.FACEBOOK_PAGE_ACCESS_TOKEN) {
+    const fbToken = process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim();
+    if (!fbToken) {
       return {
         ok: false,
         requiresManualText: true,
@@ -32,19 +33,64 @@ export async function fetchJobTextFromUrl(sourceUrl: string): Promise<UrlFetchRe
         extracted: null,
       };
     }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const graphRes = await fetch(
+        `https://graph.facebook.com/v20.0/?id=${encodeURIComponent(sourceUrl)}&access_token=${encodeURIComponent(fbToken)}`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (graphRes.ok) {
+        const json = (await graphRes.json()) as { description?: string; message?: string };
+        const text = json.message ?? json.description ?? '';
+        if (text.length >= 20) {
+          return {
+            ok: true,
+            requiresManualText: false,
+            platformWarning: null,
+            extracted: { titleHint: null, companyHint: null, combinedText: text },
+          };
+        }
+      }
+    } catch {
+      // Fall back cleanly to manual text warning
+    }
+
+    return {
+      ok: false,
+      requiresManualText: true,
+      platformWarning:
+        'ไม่สามารถอ่านข้อมูลจาก Facebook Graph API สำหรับลิงก์นี้ได้ กรุณาวางข้อความประกาศเพิ่มเติม',
+      extracted: null,
+    };
   }
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     const response = await fetch(sourceUrl, {
       signal: controller.signal,
+      redirect: 'manual',
       headers: {
         'User-Agent': 'RouteMindAI-JobDiscovery/1.0 (+Authorized-Metadata-Reader)',
         Accept: 'text/html,application/xhtml+xml',
       },
     });
     clearTimeout(timer);
+
+    if (response.status >= 300 && response.status < 400) {
+      const redirectTo = response.headers.get('location');
+      if (!redirectTo || !isSafeExternalHttpUrl(new URL(redirectTo, sourceUrl).toString()).valid) {
+        return {
+          ok: false,
+          requiresManualText: true,
+          platformWarning: 'ไม่อนุญาตให้ Redirect ไปยังเครือข่ายภายใน',
+          extracted: null,
+        };
+      }
+    }
 
     if (!response.ok) {
       return {
@@ -61,7 +107,8 @@ export async function fetchJobTextFromUrl(sourceUrl: string): Promise<UrlFetchRe
       return {
         ok: false,
         requiresManualText: true,
-        platformWarning: 'เว็บไซต์ต้นทางโหลดเนื้อหาแบบ Dynamic JS กรุณาวางข้อความประกาศเพิ่มเติมเพื่อความแม่นยำ',
+        platformWarning:
+          'เว็บไซต์ต้นทางโหลดเนื้อหาแบบ Dynamic JS กรุณาวางข้อความประกาศเพิ่มเติมเพื่อความแม่นยำ',
         extracted,
       };
     }
@@ -76,7 +123,8 @@ export async function fetchJobTextFromUrl(sourceUrl: string): Promise<UrlFetchRe
     return {
       ok: false,
       requiresManualText: true,
-      platformWarning: 'ไม่สามารถเชื่อมต่อ URL ปลายทางได้ในขณะนี้ ระบบจะเก็บ URL ไว้และใช้ข้อความที่คุณวางแทน',
+      platformWarning:
+        'ไม่สามารถเชื่อมต่อ URL ปลายทางได้ในขณะนี้ ระบบจะเก็บ URL ไว้และใช้ข้อความที่คุณวางแทน',
       extracted: null,
     };
   }

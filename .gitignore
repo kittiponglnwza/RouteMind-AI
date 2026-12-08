@@ -4,8 +4,8 @@ build/
 *.db
 *.db-shm
 *.db-wal
-*.sqlite
-data/*.sqlite*
+*.sqlite*
+*.tsbuildinfo
 .env
 .env.local
 coverage/

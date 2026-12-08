@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { normalizeJobUrlHash } from '../modules/ai-parser/parser.js';
 
 function sha256(text: string): string {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -15,6 +16,7 @@ export function seedDatabase(db: DatabaseSync): void {
 
   const locations = [
     { id: 'loc-victory', label: 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)', district: 'ราชเทวี', lat: 13.7628, lng: 100.5371, station: 'BTS-N3' },
+    { id: 'loc-victory-island', label: 'เกาะพญาไท อนุสาวรีย์ชัยสมรภูมิ', district: 'ราชเทวี', lat: 13.7644, lng: 100.5385, station: 'BTS-N3' },
     { id: 'loc-siam', label: 'สยามพารากอน (BTS สยาม)', district: 'ปทุมวัน', lat: 13.7466, lng: 100.5347, station: 'BTS-CEN' },
     { id: 'loc-ari', label: 'อารีย์ ซอย 1 (BTS อารีย์)', district: 'พญาไท', lat: 13.7797, lng: 100.5446, station: 'BTS-N5' },
     { id: 'loc-bangsue', label: 'ชุมทางบางซื่อ / กรุงเทพอภิวัฒน์ (MRT บางซื่อ)', district: 'บางซื่อ', lat: 13.8037, lng: 100.5390, station: 'MRT-BL11' },
@@ -188,7 +190,7 @@ export function seedDatabase(db: DatabaseSync): void {
       hours: 8,
       days: ['saturday', 'sunday'],
       schedule: 'เสาร์-อาทิตย์ 09:00-18:00 (8 ชม.)',
-      locId: 'loc-victory',
+      locId: 'loc-victory-island',
       locText: 'อนุสาวรีย์ชัยสมรภูมิ เกาะพญาไท',
       quals: ['คิดเงินทอนแม่นยำ', 'ยิ้มแย้มแจ่มใส'],
       exp: 'ไม่จำกัดประสบการณ์',
@@ -509,7 +511,7 @@ export function seedDatabase(db: DatabaseSync): void {
       j.id,
       j.sourceId,
       j.sourceUrl,
-      sha256(j.sourceUrl.toLowerCase()),
+      normalizeJobUrlHash(j.sourceUrl),
       sha256(`${j.title}|${j.company ?? ''}|${j.locText}`),
       j.title,
       j.company,

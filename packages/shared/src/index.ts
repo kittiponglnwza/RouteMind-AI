@@ -228,9 +228,50 @@ export interface DashboardSummary {
   };
 }
 
+export function isSafeExternalHttpUrl(rawUrl: string): { valid: boolean; reason?: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { valid: false, reason: 'รูปแบบ URL ไม่ถูกต้อง' };
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { valid: false, reason: 'ไม่อนุญาตโปรโตคอลที่ไม่ใช่ HTTP/HTTPS' };
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    /^(fc|fd|fe80):/i.test(host)
+  ) {
+    return {
+      valid: false,
+      reason: 'ไม่อนุญาตให้เข้าถึง URL เครือข่ายภายในหรือ Localhost เพื่อความปลอดภัย (SSRF Protection)',
+    };
+  }
+
+  return { valid: true };
+}
+
 export const IngestJobInputSchema = z.object({
   rawText: z.string().optional().default(''),
-  sourceUrl: z.string().url().optional(),
+  sourceUrl: z
+    .string()
+    .trim()
+    .refine((u) => isSafeExternalHttpUrl(u).valid, {
+      message: 'ไม่อนุญาตให้ใช้ URL ภายในเครือข่ายหรือโปรโตคอลที่ไม่ปลอดภัย',
+    })
+    .optional(),
   sourceType: z
     .enum([
       'facebook_page',
@@ -243,6 +284,20 @@ export const IngestJobInputSchema = z.object({
     .optional()
     .default('user_text'),
   saveToDatabase: z.boolean().optional().default(true),
+});
+
+export const UpdateUserLocationSchema = z.object({
+  label: z.string().trim().min(1, 'กรุณาระบุชื่อสถานที่'),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  district: z.string().nullable().optional(),
+  gpsConsentGranted: z.boolean(),
+});
+
+export const UpdateApplicationSchema = z.object({
+  status: z.enum(['interested', 'applied', 'interview', 'accepted', 'rejected']),
+  appliedVia: z.string().optional(),
+  notes: z.string().optional(),
 });
 
 export function clamp(value: number, min: number, max: number): number {

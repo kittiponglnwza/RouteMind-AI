@@ -114,9 +114,9 @@ export function DashboardView({
         <div className="rounded-xl border border-[#BAE6FD] bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between text-[#475569]">
             <span className="text-xs font-semibold">ตรงเงื่อนไขความคุ้มค่า</span>
-            <CheckCircle className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
+            <CheckCircle className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-[#16A34A]">
+          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-[#15803D]">
             {summary.matchedJobs}
           </p>
           <p className="mt-0.5 text-xs text-[#475569]">ผ่านเกณฑ์ระยะทางและเวลา</p>
@@ -137,7 +137,12 @@ export function DashboardView({
           onClick={() => onNavigateTab('tracker')}
           role="button"
           tabIndex={0}
-          onKeyDown={(e) => e.key === 'Enter' && onNavigateTab('tracker')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigateTab('tracker');
+            }
+          }}
           className="cursor-pointer rounded-xl border border-[#BAE6FD] bg-white p-4 shadow-sm transition-colors hover:bg-[#F0F9FF]"
         >
           <div className="flex items-center justify-between text-[#475569]">
@@ -299,7 +304,7 @@ export function DashboardView({
                     <span className="text-[11px] font-semibold text-[#475569]">
                       รายได้สุทธิ / วัน
                     </span>
-                    <p className="font-heading text-lg font-bold text-[#16A34A]">
+                    <p className="font-heading text-lg font-bold text-[#15803D]">
                       {item.netIncomeDailyThb !== null ? (
                         `฿${item.netIncomeDailyThb.toLocaleString()}`
                       ) : (

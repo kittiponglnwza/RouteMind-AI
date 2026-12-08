@@ -1,12 +1,15 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import crypto from 'node:crypto';
 import path from 'node:path';
+import { ZodError } from 'zod';
 import {
-  type ApplicationStatus,
   type DashboardSummary,
   type EmploymentType,
   IngestJobInputSchema,
   type TransportMode,
+  UpdateApplicationSchema,
+  UpdateUserLocationSchema,
   type WorkDay,
   round2,
 } from '@routemind/shared';
@@ -46,6 +49,18 @@ export interface BuildAppOptions {
   dbPath?: string;
 }
 
+const DEFAULT_FALLBACK_ORIGIN = {
+  id: 'loc-victory',
+  label: 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)',
+  addressText: 'อนุสาวรีย์ชัยสมรภูมิ',
+  district: 'ราชเทวี',
+  province: 'กรุงเทพมหานคร',
+  latitude: 13.7628,
+  longitude: 100.5371,
+  geocodeConfidence: 'exact' as const,
+  nearestStationCode: 'BTS-N3',
+};
+
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const dbPath =
     options.dbPath ?? path.resolve(process.cwd(), 'data', 'routemind.sqlite');
@@ -55,7 +70,45 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const app = Fastify({ logger: false });
   await app.register(cors, { origin: true });
 
+  // Allow empty JSON body (e.g. POST /api/agent/discover with Content-Type: application/json and '')
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const str = typeof body === 'string' ? body.trim() : '';
+    if (!str) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(str));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.status(400).send({
+        error: err.issues[0]?.message ?? 'ข้อมูลที่ส่งมาไม่ถูกต้อง',
+        details: err.issues,
+      });
+    }
+    const statusCode = (err as { statusCode?: number }).statusCode ?? 500;
+    return reply.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).send({
+      error: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดภายในระบบ',
+    });
+  });
+
+  // Optional background AI Agent discovery interval when AGENT_SCAN_INTERVAL_MINUTES is set
+  let agentTimer: ReturnType<typeof setInterval> | null = null;
+  const intervalMin = Number(process.env.AGENT_SCAN_INTERVAL_MINUTES ?? 0);
+  if (Number.isFinite(intervalMin) && intervalMin > 0 && dbPath !== ':memory:') {
+    agentTimer = setInterval(() => {
+      void runAgentDiscoveryScan(db).catch(() => {});
+    }, intervalMin * 60 * 1000);
+  }
+
   app.addHook('onClose', async () => {
+    if (agentTimer) clearInterval(agentTimer);
     db.close();
   });
 
@@ -65,7 +118,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       maps: process.env.GOOGLE_MAPS_API_KEY?.trim()
         ? 'google_routes_api'
         : 'bangkok_transit_engine',
-      database: process.env.DATABASE_URL?.trim() ? 'postgres_configured' : 'sqlite_local',
+      database: 'sqlite_local',
     };
   }
 
@@ -77,17 +130,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const savedIds = getSavedJobIds(db);
     const appMap = getApplicationStatusMap(db);
 
-    const origin = user.homeLocation ?? {
-      id: 'loc-victory',
-      label: 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)',
-      addressText: 'อนุสาวรีย์ชัยสมรภูมิ',
-      district: 'ราชเทวี',
-      province: 'กรุงเทพมหานคร',
-      latitude: 13.7628,
-      longitude: 100.5371,
-      geocodeConfidence: 'exact' as const,
-      nearestStationCode: 'BTS-N3',
-    };
+    const origin = user.homeLocation ?? DEFAULT_FALLBACK_ORIGIN;
 
     const filters: SearchFilterCriteria = overrideFilters ?? {
       employmentTypes: pref.employmentTypes,
@@ -127,19 +170,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   }));
 
   app.put('/api/user/location', async (req) => {
-    const body = req.body as {
-      label: string;
-      latitude: number;
-      longitude: number;
-      district?: string | null;
-      gpsConsentGranted: boolean;
-    };
+    const body = UpdateUserLocationSchema.parse(req.body ?? {});
     const user = updateUserLocation(db, body);
     return { user };
   });
 
   app.put('/api/user/preferences', async (req) => {
-    const patch = req.body as Partial<{
+    const patch = (req.body ?? {}) as Partial<{
       profileName: string;
       employmentTypes: EmploymentType[];
       minWageDaily: number;
@@ -156,6 +193,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.get('/api/dashboard', async () => {
     const { results, user, pref } = await computeEvaluationsForCurrentUser();
+
+    // Populate job_scores & routes tables on initial read if empty
+    const existingScores = (
+      db.prepare('SELECT COUNT(*) as c FROM job_scores WHERE user_id = ?').get(user.id) as {
+        c: number;
+      }
+    ).c;
+    if (existingScores === 0) {
+      for (const r of results) {
+        persistRouteAndScore(db, r, user.id, pref.id);
+      }
+    }
+
     const matched = results.filter((r) => r.matchPassed);
     const savedCount = (
       db.prepare('SELECT COUNT(*) as c FROM saved_jobs WHERE user_id = ?').get(user.id) as {
@@ -204,21 +254,32 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const q = (req.query ?? {}) as Record<string, string | undefined>;
     const pref = getUserPreferences(db);
 
-    const filters: SearchFilterCriteria = {
-      employmentTypes: q.employmentType
+    const parsedMinWage = q.minWageDaily !== undefined ? Number(q.minWageDaily) : NaN;
+    const parsedMaxDist = q.maxDistanceKm !== undefined ? Number(q.maxDistanceKm) : NaN;
+    const parsedMaxTime = q.maxTravelTimeMin !== undefined ? Number(q.maxTravelTimeMin) : NaN;
+
+    const employmentTypes: EmploymentType[] =
+      q.employmentType === 'all'
+        ? []
+        : q.employmentType
         ? [q.employmentType as EmploymentType]
-        : pref.employmentTypes,
-      minWageDaily: q.minWageDaily !== undefined ? Number(q.minWageDaily) : pref.minWageDaily,
-      workDays: q.workDays
+        : pref.employmentTypes;
+
+    const workDays: WorkDay[] =
+      q.workDays === 'all'
+        ? []
+        : q.workDays !== undefined
         ? (q.workDays.split(',').filter(Boolean) as WorkDay[])
-        : pref.workDays,
-      maxDistanceKm:
-        q.maxDistanceKm !== undefined ? Number(q.maxDistanceKm) : pref.maxDistanceKm,
-      maxTravelTimeMin:
-        q.maxTravelTimeMin !== undefined ? Number(q.maxTravelTimeMin) : pref.maxTravelTimeMin,
-      preferredModes: q.mode
-        ? [q.mode as TransportMode]
-        : pref.preferredModes,
+        : pref.workDays;
+
+    const filters: SearchFilterCriteria = {
+      employmentTypes,
+      minWageDaily: Number.isFinite(parsedMinWage) ? parsedMinWage : pref.minWageDaily,
+      workDays,
+      maxDistanceKm: Number.isFinite(parsedMaxDist) ? parsedMaxDist : pref.maxDistanceKm,
+      maxTravelTimeMin: Number.isFinite(parsedMaxTime) ? parsedMaxTime : pref.maxTravelTimeMin,
+      preferredModes:
+        q.mode && q.mode !== 'all' ? [q.mode as TransportMode] : pref.preferredModes,
       keywords: q.keyword ? [q.keyword.trim()].filter(Boolean) : [],
     };
 
@@ -227,8 +288,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   app.post('/api/search/natural', async (req) => {
-    const body = (req.body ?? {}) as { query?: string };
-    const query = body.query?.trim() ?? '';
+    const body = (req.body ?? {}) as { query?: unknown };
+    const query = typeof body.query === 'string' ? body.query.trim() : '';
     const parsedFilters = parseNaturalLanguageQuery(query);
     const { results, origin } = await computeEvaluationsForCurrentUser(parsedFilters);
     return {
@@ -256,13 +317,28 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
     }
     const user = getUserProfile(db);
-    const origin = user.homeLocation!;
-    const routePlan =
-      job.employmentType === 'online' || !job.location
-        ? planOnlineJobRoute(origin)
-        : await planMultiModalRoutes(origin, job.location);
+    const origin = user.homeLocation ?? DEFAULT_FALLBACK_ORIGIN;
 
-    return { job, origin, routePlan };
+    if (job.employmentType === 'online') {
+      return {
+        job,
+        origin,
+        routePlan: planOnlineJobRoute(origin),
+        locationPendingReview: false,
+      };
+    }
+
+    if (!job.location) {
+      return {
+        job,
+        origin,
+        routePlan: null,
+        locationPendingReview: true,
+      };
+    }
+
+    const routePlan = await planMultiModalRoutes(origin, job.location);
+    return { job, origin, routePlan, locationPendingReview: false };
   });
 
   app.post('/api/jobs/parse-preview', async (req) => {
@@ -326,9 +402,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       });
     }
 
+    const fullTextHash = crypto.createHash('sha256').update(combinedText).digest('hex').slice(0, 32);
     const effectiveUrl =
       input.sourceUrl?.trim() ||
-      `https://submitted.routemind.local/post/${Buffer.from(combinedText.slice(0, 64)).toString('hex').slice(0, 20)}`;
+      `https://submitted.routemind.ai/text/${fullTextHash}`;
 
     const parsed = await parseJobPosting(combinedText, hints);
     const existing = listAllJobs(db);
@@ -360,24 +437,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       sourceType: input.sourceType,
     });
 
-    const user = getUserProfile(db);
-    const pref = getUserPreferences(db);
-    const [evaluation] = await evaluateAndRankJobs({
-      jobs: [inserted],
-      origin: user.homeLocation!,
-      filters: {
-        employmentTypes: pref.employmentTypes,
-        minWageDaily: pref.minWageDaily,
-        workDays: pref.workDays,
-        maxDistanceKm: pref.maxDistanceKm,
-        maxTravelTimeMin: pref.maxTravelTimeMin,
-        preferredModes: pref.preferredModes,
-        keywords: [],
-      },
-      sourceReliabilityMap: getSourceReliabilityMap(db),
-      savedJobIds: getSavedJobIds(db),
-      applicationMap: getApplicationStatusMap(db),
-    });
+    // Evaluate against full pool so totalWeightedScore is 100% consistent with /api/dashboard
+    const { results, user, pref } = await computeEvaluationsForCurrentUser();
+    const evaluation = results.find((r) => r.job.id === inserted.id)!;
 
     persistRouteAndScore(db, evaluation, user.id, pref.id);
 
@@ -394,10 +456,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   });
 
-  app.post('/api/jobs/:id/save', async (req) => {
+  app.post('/api/jobs/:id/save', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!getJobById(db, id)) {
+      return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
+    }
     const body = (req.body ?? {}) as { notes?: string };
-    return toggleSavedJob(db, id, body.notes ?? '');
+    return toggleSavedJob(db, id, typeof body.notes === 'string' ? body.notes : '');
   });
 
   app.get('/api/tracker', async () => {
@@ -407,13 +472,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return { savedJobs, applications };
   });
 
-  app.put('/api/jobs/:id/application', async (req) => {
+  app.put('/api/jobs/:id/application', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = req.body as {
-      status: ApplicationStatus;
-      appliedVia?: string;
-      notes?: string;
-    };
+    if (!getJobById(db, id)) {
+      return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
+    }
+    const body = UpdateApplicationSchema.parse(req.body ?? {});
     const application = upsertApplication(db, id, body);
     return { application };
   });

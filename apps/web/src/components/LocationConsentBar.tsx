@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LocateFixed, MapPin, ShieldCheck, X } from 'lucide-react';
 import type { UserProfileRecord } from '@routemind/shared';
 import type { TransitStationDto } from '../lib/api';
@@ -22,6 +22,15 @@ export function LocationConsentBar({
 }) {
   const [showConsentModal, setShowConsentModal] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showConsentModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowConsentModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showConsentModal]);
 
   const currentLabel = user?.homeLocation?.label ?? 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)';
 

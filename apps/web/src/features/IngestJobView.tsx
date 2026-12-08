@@ -298,7 +298,7 @@ export function IngestJobView({
               </div>
               <div className="flex justify-between py-1.5">
                 <dt className="font-semibold text-[#475569]">ค่าตอบแทน (Wage):</dt>
-                <dd className="font-bold text-[#16A34A]">
+                <dd className="font-bold text-[#15803D]">
                   {preview.parsed.wageAmount !== null ? (
                     `฿${preview.parsed.wageAmount.toLocaleString()} / ${preview.parsed.wageUnit}`
                   ) : (

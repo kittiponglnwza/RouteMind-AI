@@ -44,13 +44,19 @@ export interface SearchFilterState {
   keywords: string[];
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const headers: Record<string, string> = {
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (init?.body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(`${API_BASE}${url}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
   const data = await res.json();
   if (!res.ok) {
@@ -80,13 +86,16 @@ export const api = {
     keyword?: string;
   }) => {
     const qs = new URLSearchParams();
-    if (params.employmentType) qs.set('employmentType', params.employmentType);
+    qs.set('employmentType', params.employmentType || 'all');
     if (params.minWageDaily !== undefined) qs.set('minWageDaily', String(params.minWageDaily));
-    if (params.workDays && params.workDays.length > 0) qs.set('workDays', params.workDays.join(','));
+    qs.set(
+      'workDays',
+      params.workDays && params.workDays.length > 0 ? params.workDays.join(',') : 'all'
+    );
     if (params.maxDistanceKm !== undefined) qs.set('maxDistanceKm', String(params.maxDistanceKm));
     if (params.maxTravelTimeMin !== undefined)
       qs.set('maxTravelTimeMin', String(params.maxTravelTimeMin));
-    if (params.mode) qs.set('mode', params.mode);
+    qs.set('mode', params.mode || 'all');
     if (params.keyword) qs.set('keyword', params.keyword);
     return requestJson<{
       origin: LocationPoint;
@@ -107,9 +116,12 @@ export const api = {
     }),
 
   getJobRoutes: (jobId: string) =>
-    requestJson<{ job: JobRecord; origin: LocationPoint; routePlan: RoutePlanResult }>(
-      `/api/jobs/${encodeURIComponent(jobId)}/routes`
-    ),
+    requestJson<{
+      job: JobRecord;
+      origin: LocationPoint;
+      routePlan: RoutePlanResult | null;
+      locationPendingReview?: boolean;
+    }>(`/api/jobs/${encodeURIComponent(jobId)}/routes`),
 
   previewParseJob: (input: { rawText: string; sourceUrl?: string; sourceType?: SourceType }) =>
     requestJson<{

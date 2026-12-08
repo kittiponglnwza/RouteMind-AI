@@ -1,5 +1,5 @@
 import type { DatabaseSync } from '../../db/database.js';
-import type { SourceType } from '@routemind/shared';
+import { type SourceType, isSafeExternalHttpUrl } from '@routemind/shared';
 import { checkDuplicateJob, parseJobPosting } from '../ai-parser/parser.js';
 import { evaluateAndRankJobs } from '../matching-ranking/evaluator.js';
 import {
@@ -60,7 +60,26 @@ export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
   let notificationsCreated = 0;
   const newJobIds: string[] = [];
 
-  for (const item of AUTHORIZED_AGENT_DISCOVERY_FEED) {
+  let feedPosts: AuthorizedFeedPost[] = [...AUTHORIZED_AGENT_DISCOVERY_FEED];
+  const externalFeedUrl = process.env.AUTHORIZED_JOB_FEED_URL?.trim();
+  if (externalFeedUrl && isSafeExternalHttpUrl(externalFeedUrl).valid) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(externalFeedUrl, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const items = (await res.json()) as AuthorizedFeedPost[];
+        if (Array.isArray(items)) {
+          feedPosts = [...feedPosts, ...items.filter((x) => x && typeof x.rawText === 'string')];
+        }
+      }
+    } catch {
+      // Keep built-in authorized feed items on external network error
+    }
+  }
+
+  for (const item of feedPosts) {
     const parsed = await parseJobPosting(item.rawText);
     const dup = checkDuplicateJob(
       {
@@ -88,25 +107,28 @@ export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
     existing.push(inserted);
     newJobIds.push(inserted.id);
     discoveredCount++;
+  }
 
-    if (user.homeLocation) {
-      const [evalItem] = await evaluateAndRankJobs({
-        jobs: [inserted],
-        origin: user.homeLocation,
-        filters: {
-          employmentTypes: pref.employmentTypes,
-          minWageDaily: pref.minWageDaily,
-          workDays: pref.workDays,
-          maxDistanceKm: pref.maxDistanceKm,
-          maxTravelTimeMin: pref.maxTravelTimeMin,
-          preferredModes: pref.preferredModes,
-          keywords: [],
-        },
-        sourceReliabilityMap: sourceScores,
-        savedJobIds: savedIds,
-        applicationMap: appMap,
-      });
+  if (newJobIds.length > 0 && user.homeLocation) {
+    const allEvaluated = await evaluateAndRankJobs({
+      jobs: existing,
+      origin: user.homeLocation,
+      filters: {
+        employmentTypes: pref.employmentTypes,
+        minWageDaily: pref.minWageDaily,
+        workDays: pref.workDays,
+        maxDistanceKm: pref.maxDistanceKm,
+        maxTravelTimeMin: pref.maxTravelTimeMin,
+        preferredModes: pref.preferredModes,
+        keywords: [],
+      },
+      sourceReliabilityMap: sourceScores,
+      savedJobIds: savedIds,
+      applicationMap: appMap,
+    });
 
+    for (const newId of newJobIds) {
+      const evalItem = allEvaluated.find((e) => e.job.id === newId);
       if (evalItem) {
         persistRouteAndScore(db, evalItem, user.id, pref.id);
         if (pref.autoAlertEnabled && evalItem.matchPassed) {
@@ -122,7 +144,7 @@ export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
   );
 
   return {
-    scannedCount: AUTHORIZED_AGENT_DISCOVERY_FEED.length,
+    scannedCount: feedPosts.length,
     discoveredCount,
     skippedDuplicates,
     notificationsCreated,

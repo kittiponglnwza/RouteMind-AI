@@ -150,15 +150,33 @@ export function App() {
   };
 
   const handleToggleSave = async (jobId: string) => {
-    const res = await api.toggleSaveJob(jobId);
-    await loadAll();
-    showToast(res.saved ? 'บันทึกงานเข้าสู่รายการโปรดแล้ว' : 'นำงานออกจากรายการบันทึกแล้ว');
+    try {
+      const res = await api.toggleSaveJob(jobId);
+      setEvaluations((prev) =>
+        prev.map((e) => (e.job.id === jobId ? { ...e, isSaved: res.saved } : e))
+      );
+      const [dashData, trackerData] = await Promise.all([api.getDashboard(), api.getTracker()]);
+      setDashboard(dashData);
+      setApplications(trackerData.applications);
+      showToast(res.saved ? 'บันทึกงานเข้าสู่รายการโปรดแล้ว' : 'นำงานออกจากรายการบันทึกแล้ว');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'บันทึกงานไม่สำเร็จ');
+    }
   };
 
   const handleUpdateApplication = async (jobId: string, status: ApplicationStatus) => {
-    await api.updateApplication(jobId, { status });
-    await loadAll();
-    showToast(`อัปเดตสถานะการสมัครเป็น "${status}" เรียบร้อยแล้ว`);
+    try {
+      await api.updateApplication(jobId, { status });
+      setEvaluations((prev) =>
+        prev.map((e) => (e.job.id === jobId ? { ...e, applicationStatus: status } : e))
+      );
+      const [dashData, trackerData] = await Promise.all([api.getDashboard(), api.getTracker()]);
+      setDashboard(dashData);
+      setApplications(trackerData.applications);
+      showToast(`อัปเดตสถานะการสมัครเป็น "${status}" เรียบร้อยแล้ว`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'อัปเดตสถานะไม่สำเร็จ');
+    }
   };
 
   const handleRunAgentScan = async () => {
@@ -171,6 +189,8 @@ export function App() {
           ? `AI Agent ค้นพบงานใหม่ ${res.discoveredCount} รายการ (สร้างแจ้งเตือนใหม่ ${res.notificationsCreated} รายการ)`
           : `สแกนครบ ${res.scannedCount} แหล่งแล้ว ข้อมูลทั้งหมดเป็นปัจจุบัน (ข้ามประกาศซ้ำ ${res.skippedDuplicates} รายการ)`
       );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'รัน AI Agent ไม่สำเร็จ');
     } finally {
       setIsBusy(false);
     }

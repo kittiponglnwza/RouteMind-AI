@@ -148,7 +148,14 @@ export function RouteComparisonView({
                   return (
                     <tr
                       key={opt.id}
+                      tabIndex={0}
                       onClick={() => setSelectedOptionId(opt.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedOptionId(opt.id);
+                        }
+                      }}
                       className={`cursor-pointer transition-colors ${
                         isChosen ? 'bg-sky-50' : 'hover:bg-slate-50'
                       }`}
@@ -189,7 +196,7 @@ export function RouteComparisonView({
                           (ขาละ ฿{opt.fareOneWayThb})
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-heading font-bold text-[#16A34A]">
+                      <td className="px-3 py-3 font-heading font-bold text-[#15803D]">
                         {netForOpt !== null ? (
                           <span className="inline-flex items-center gap-1">
                             <Wallet className="h-3.5 w-3.5" aria-hidden="true" />฿
@@ -203,16 +210,7 @@ export function RouteComparisonView({
                         {hourlyForOpt !== null ? `฿${hourlyForOpt}/ชม.` : '-'}
                       </td>
                       <td className="px-3 py-3">
-                        {opt.deepLinkUrl ? (
-                          <a
-                            href={opt.deepLinkUrl}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>เปิดแอป Grab</span>
-                          </a>
-                        ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setSelectedOptionId(opt.id)}
@@ -220,7 +218,17 @@ export function RouteComparisonView({
                           >
                             ดูขั้นตอน
                           </button>
-                        )}
+                          {opt.deepLinkUrl && (
+                            <a
+                              href={opt.deepLinkUrl}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>เปิดแอป Grab</span>
+                            </a>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

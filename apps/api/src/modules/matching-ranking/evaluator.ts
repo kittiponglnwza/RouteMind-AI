@@ -47,7 +47,7 @@ export function parseNaturalLanguageQuery(query: string): SearchFilterCriteria {
 
   let minWageDaily = 0;
   const wageMatch = q.match(
-    /(?:ค่าแรง|ค่าจ้าง|รายได้)?\s*(?:ขั้นต่ำ|อย่างน้อย|ไม่ต่ำกว่า|มากกว่า|>=?)\s*(\d{3,5}(?:,\d{3})?)|(\d{3,5}(?:,\d{3})?)\s*บาท\s*(?:ขึ้นไป|\+|ต่อวัน|\/วัน)/i
+    /(?:ค่าแรง|ค่าจ้าง|รายได้)?\s*(?:ขั้นต่ำ|อย่างน้อย|ไม่ต่ำกว่า|มากกว่า|>=?)\s*(\d{1,3}(?:,\d{3})+|\d{3,6})|(\d{1,3}(?:,\d{3})+|\d{3,6})\s*บาท\s*(?:ขึ้นไป|\+|ต่อวัน|\/วัน)/i
   );
   if (wageMatch) {
     const numStr = (wageMatch[1] ?? wageMatch[2]).replace(/,/g, '');

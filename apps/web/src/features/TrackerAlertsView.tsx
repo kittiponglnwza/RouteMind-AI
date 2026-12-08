@@ -101,7 +101,7 @@ export function TrackerAlertsView({
                     </button>
                     <p className="text-xs text-[#475569]">
                       {item.job.companyName ?? 'ไม่ระบุบริษัท'} • รายได้สุทธิ{' '}
-                      <strong className="tabular-nums text-[#16A34A]">
+                      <strong className="tabular-nums text-[#15803D]">
                         {item.netIncomeDailyThb !== null
                           ? `฿${item.netIncomeDailyThb}/วัน`
                           : 'รอตรวจสอบ'}

@@ -177,8 +177,11 @@ export async function planMultiModalRoutes(
   const gmapsKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
   if (gmapsKey) {
     try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
       const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': gmapsKey,
@@ -190,6 +193,7 @@ export async function planMultiModalRoutes(
           travelMode: 'DRIVE',
         }),
       });
+      clearTimeout(timer);
       if (res.ok) {
         const json = (await res.json()) as { routes?: Array<{ duration?: string }> };
         const durSec = Number(json.routes?.[0]?.duration?.replace('s', ''));

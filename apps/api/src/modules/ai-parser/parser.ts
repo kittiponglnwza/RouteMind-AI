@@ -265,15 +265,19 @@ function parseNumber(raw: string): number {
   return Number(raw.replace(/,/g, ''));
 }
 
+const NUM_GROUP = '(\\d{1,3}(?:,\\d{3})+|\\d{2,7})';
+
 function extractWage(text: string): {
   wageAmount: number | null;
   wageUnit: WageUnit | null;
   ambiguous?: AmbiguousField;
 } {
-  // Range check first: e.g. 450-600 บาท/วัน or รายได้ 400 - 550 บาท
-  const rangeMatch = text.match(
-    /(?:ค่าแรง|ค่าจ้าง|รายได้|ชั่วโมงละ|เงินเดือน)?\s*(\d{2,6}(?:,\d{3})?)\s*[-–~ถึง]\s*(\d{2,6}(?:,\d{3})?)\s*บาท(?:\s*(?:\/|ต่อ)?\s*(วัน|ชม\.?|ชั่วโมง|เดือน))?/i
+  // Range check first: e.g. 450-600 บาท/วัน or รายได้ 15,000 - 18,000 บาท
+  const rangeRx = new RegExp(
+    `(?:ค่าแรง|ค่าจ้าง|รายได้|ชั่วโมงละ|เงินเดือน)?\\s*${NUM_GROUP}\\s*[-–~ถึง]\\s*${NUM_GROUP}\\s*บาท(?:\\s*(?:\\/|ต่อ)?\\s*(วัน|ชม\\.?|ชั่วโมง|เดือน))?`,
+    'i'
   );
+  const rangeMatch = text.match(rangeRx);
   if (rangeMatch) {
     const minVal = parseNumber(rangeMatch[1]);
     const maxVal = parseNumber(rangeMatch[2]);
@@ -286,38 +290,45 @@ function extractWage(text: string): {
       wageUnit: unit,
       ambiguous: {
         field: 'wage_amount',
-        reason: `ประกาศระบุค่าตอบแทนเป็นช่วง (${minVal}-${maxVal} บาท) ระบบใช้ค่าต่ำสุดเพื่อประเมินความคุ้มค่าอย่างระมัดระวัง`,
+        reason: `ประกาศระบุค่าตอบแทนเป็นช่วง (${minVal.toLocaleString()}-${maxVal.toLocaleString()} บาท) ระบบใช้ค่าต่ำสุดเพื่อประเมินความคุ้มค่าอย่างระมัดระวัง`,
         rawSnippet: rangeMatch[0].trim(),
       },
     };
   }
 
   // Hourly patterns
-  const hourly1 = text.match(/ชั่วโมงละ\s*(\d{2,4}(?:,\d{3})?)\s*บาท?/i);
-  const hourly2 = text.match(/(\d{2,4}(?:,\d{3})?)\s*บาท\s*(?:\/|ต่อ)\s*(?:ชม\.?|ชั่วโมง)/i);
+  const hourly1 = text.match(new RegExp(`ชั่วโมงละ\\s*${NUM_GROUP}\\s*บาท?`, 'i'));
+  const hourly2 = text.match(new RegExp(`${NUM_GROUP}\\s*บาท\\s*(?:\\/|ต่อ)\\s*(?:ชม\\.?|ชั่วโมง)`, 'i'));
   if (hourly1 || hourly2) {
     const val = parseNumber((hourly1 ?? hourly2)![1]);
-    return { wageAmount: val, wageUnit: 'hour' };
+    if (val >= 20 && val <= 5000) {
+      return { wageAmount: val, wageUnit: 'hour' };
+    }
   }
 
   // Monthly patterns
-  const monthly1 = text.match(/เงินเดือน\s*(\d{4,6}(?:,\d{3})?)\s*บาท?/i);
-  const monthly2 = text.match(/(\d{4,6}(?:,\d{3})?)\s*บาท\s*(?:\/|ต่อ)\s*เดือน/i);
+  const monthly1 = text.match(new RegExp(`เงินเดือน\\s*${NUM_GROUP}\\s*บาท?`, 'i'));
+  const monthly2 = text.match(new RegExp(`${NUM_GROUP}\\s*บาท\\s*(?:\\/|ต่อ)\\s*เดือน`, 'i'));
   if (monthly1 || monthly2) {
     const val = parseNumber((monthly1 ?? monthly2)![1]);
-    return { wageAmount: val, wageUnit: 'month' };
+    if (val >= 3000) {
+      return { wageAmount: val, wageUnit: 'month' };
+    }
   }
 
   // Daily patterns
   const dailyPatterns = [
-    /(?:ค่าแรง|ค่าจ้าง|รายได้|ค่าตอบแทน)?\s*วันละ\s*(\d{3,5}(?:,\d{3})?)\s*บาท?/i,
-    /(\d{3,5}(?:,\d{3})?)\s*บาท\s*(?:\/|ต่อ)\s*วัน/i,
-    /(?:ค่าแรง|ค่าจ้าง|ค่าตอบแทน)\s*(\d{3,5}(?:,\d{3})?)\s*บาท/i,
+    new RegExp(`(?:ค่าแรง|ค่าจ้าง|รายได้|ค่าตอบแทน)?\\s*วันละ\\s*${NUM_GROUP}\\s*บาท?`, 'i'),
+    new RegExp(`${NUM_GROUP}\\s*บาท\\s*(?:\\/|ต่อ)\\s*วัน`, 'i'),
+    new RegExp(`(?:ค่าแรง|ค่าจ้าง|ค่าตอบแทน)\\s*${NUM_GROUP}\\s*บาท`, 'i'),
   ];
   for (const pat of dailyPatterns) {
     const m = text.match(pat);
     if (m) {
-      return { wageAmount: parseNumber(m[1]), wageUnit: 'day' };
+      const val = parseNumber(m[1]);
+      if (val >= 100) {
+        return { wageAmount: val, wageUnit: 'day' };
+      }
     }
   }
 
@@ -343,17 +354,16 @@ function extractWage(text: string): {
 function extractWorkingHours(text: string, wageUnit: WageUnit | null): {
   hours: number | null;
   scheduleText: string | null;
+  assumedStandardShift: boolean;
 } {
-  const explicitHours = text.match(/(?:วันละ\s*)?(\d{1,2})\s*(?:ชั่วโมง|ชม\.?)/i);
   const timeSpan = text.match(/(\d{1,2}):(\d{2})\s*[-–ถึง]\s*(\d{1,2}):(\d{2})/);
+  const breakMatch = text.match(/พัก\s*(\d{1,2}(?:\.\d+)?)\s*(?:ชั่วโมง|ชม\.?)/i);
+  const textWithoutBreak = text.replace(/พัก\s*\d{1,2}(?:\.\d+)?\s*(?:ชั่วโมง|ชม\.?)/gi, ' ');
+  const explicitHours = textWithoutBreak.match(/(?:ทำงาน\s*|วันละ\s*)?(\d{1,2})\s*(?:ชั่วโมง|ชม\.?)/i);
 
   let scheduleText: string | null = null;
   if (timeSpan) {
     scheduleText = timeSpan[0];
-  }
-
-  if (explicitHours) {
-    return { hours: Number(explicitHours[1]), scheduleText };
   }
 
   if (timeSpan) {
@@ -361,16 +371,20 @@ function extractWorkingHours(text: string, wageUnit: WageUnit | null): {
     const endH = Number(timeSpan[3]) + Number(timeSpan[4]) / 60;
     let diff = endH - startH;
     if (diff < 0) diff += 24;
-    // Standard 9-hour span includes 1-hour break -> 8 working hours
-    const netHours = diff >= 9 ? round2(diff - 1) : round2(diff);
-    return { hours: netHours, scheduleText };
+    const breakHours = breakMatch ? Number(breakMatch[1]) : diff >= 9 ? 1 : 0;
+    const netHours = Math.max(1, round2(diff - breakHours));
+    return { hours: netHours, scheduleText, assumedStandardShift: false };
+  }
+
+  if (explicitHours) {
+    return { hours: Number(explicitHours[1]), scheduleText, assumedStandardShift: false };
   }
 
   if (wageUnit === 'day' || wageUnit === 'month') {
-    return { hours: 8, scheduleText };
+    return { hours: 8, scheduleText, assumedStandardShift: true };
   }
 
-  return { hours: null, scheduleText };
+  return { hours: null, scheduleText, assumedStandardShift: false };
 }
 
 function extractWorkDays(text: string): WorkDay[] {
@@ -564,6 +578,13 @@ export function parseJobPostingSync(
 
   if (wageInfo.wageAmount === null) missingFields.push('wage_amount');
   if (wageInfo.ambiguous) ambiguousFields.push(wageInfo.ambiguous);
+  if (hoursInfo.assumedStandardShift) {
+    ambiguousFields.push({
+      field: 'working_hours_per_day',
+      reason:
+        'ประกาศไม่ได้ระบุชั่วโมงทำงานชัดเจน ระบบใช้ค่ามาตรฐาน 8 ชม./วัน สำหรับคำนวณรายได้ต่อชั่วโมงเบื้องต้น',
+    });
+  }
   if (!locationText) missingFields.push('location_text');
   if (workDays.length === 0) missingFields.push('work_days');
   if (!companyName) missingFields.push('company_name');
@@ -583,13 +604,14 @@ export function parseJobPostingSync(
     contactChannels
   );
 
+  const hasCriticalAmbiguity = ambiguousFields.some((a) => a.field !== 'working_hours_per_day');
   let verificationStatus: VerificationStatus = 'verified';
   if (scamRiskScore >= 60) {
     verificationStatus = 'unverified';
   } else if (
     missingFields.includes('wage_amount') ||
     missingFields.includes('location_text') ||
-    ambiguousFields.length > 0
+    hasCriticalAmbiguity
   ) {
     verificationStatus = 'needs_review';
   }
@@ -639,17 +661,32 @@ export async function parseJobPosting(
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const prompt = `แยกข้อมูลประกาศงานภาษาไทยต่อไปนี้เป็น JSON โดยห้ามสร้างข้อมูลที่ไม่มีในข้อความเด็ดขาด หากข้อมูลใดไม่ระบุให้ใส่ null:\n\n${rawText}`;
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
     const res = await fetch(endpoint, {
       method: 'POST',
+      signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              companyName: { type: 'STRING', nullable: true },
+              wageAmount: { type: 'NUMBER', nullable: true },
+              wageUnit: { type: 'STRING', enum: ['day', 'hour', 'month'], nullable: true },
+              workingHoursPerDay: { type: 'NUMBER', nullable: true },
+              locationText: { type: 'STRING', nullable: true },
+            },
+          },
         },
       }),
     });
+    clearTimeout(timer);
 
     if (!res.ok) {
       return baseline;
@@ -661,12 +698,55 @@ export async function parseJobPosting(
     const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!jsonText) return baseline;
 
-    const llmObj = JSON.parse(jsonText) as Partial<ParsedJobDraft>;
+    const llmObj = JSON.parse(jsonText) as Record<string, unknown>;
+    const mergedTitle =
+      typeof llmObj.title === 'string' && llmObj.title.trim() ? llmObj.title.trim() : baseline.title;
+    const mergedCompany =
+      typeof llmObj.companyName === 'string' && llmObj.companyName.trim()
+        ? llmObj.companyName.trim()
+        : baseline.companyName;
+    const mergedWage =
+      baseline.wageAmount !== null
+        ? baseline.wageAmount
+        : typeof llmObj.wageAmount === 'number' && llmObj.wageAmount > 0
+        ? llmObj.wageAmount
+        : null;
+    const mergedUnit: WageUnit | null =
+      baseline.wageUnit ??
+      (llmObj.wageUnit === 'day' || llmObj.wageUnit === 'hour' || llmObj.wageUnit === 'month'
+        ? llmObj.wageUnit
+        : null);
+    const mergedLoc =
+      baseline.locationText ??
+      (typeof llmObj.locationText === 'string' && llmObj.locationText.trim()
+        ? llmObj.locationText.trim()
+        : null);
+
+    const recomputedMissing = baseline.missingFields.filter((f) => {
+      if (f === 'company_name' && mergedCompany) return false;
+      if (f === 'wage_amount' && mergedWage !== null) return false;
+      if (f === 'location_text' && mergedLoc) return false;
+      return true;
+    });
+    const recomputedScam = analyzeScamRisk(
+      rawText,
+      mergedWage,
+      mergedUnit,
+      mergedCompany,
+      baseline.contactChannels
+    );
+
     return {
       ...baseline,
-      title: typeof llmObj.title === 'string' && llmObj.title.trim() ? llmObj.title.trim() : baseline.title,
-      companyName:
-        llmObj.companyName !== undefined ? llmObj.companyName : baseline.companyName,
+      title: mergedTitle,
+      companyName: mergedCompany,
+      wageAmount: mergedWage,
+      wageUnit: mergedUnit,
+      normalizedDailyWage: normalizeDailyWage(mergedWage, mergedUnit, baseline.workingHoursPerDay),
+      locationText: mergedLoc,
+      missingFields: recomputedMissing,
+      scamRiskScore: recomputedScam.scamRiskScore,
+      scamFlags: recomputedScam.scamFlags,
       parserProvider: 'gemini_structured',
     };
   } catch {

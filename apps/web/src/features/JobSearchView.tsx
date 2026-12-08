@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
@@ -78,6 +78,7 @@ export function JobSearchView({
 }) {
   const [nlPrompt, setNlPrompt] = useState(SAMPLE_NL_PROMPTS[0]);
   const [empType, setEmpType] = useState<string>('');
+  const [keyword, setKeyword] = useState<string>('');
   const [minWage, setMinWage] = useState<number>(activeFilters?.minWageDaily ?? 400);
   const [maxDist, setMaxDist] = useState<number>(activeFilters?.maxDistanceKm ?? 12);
   const [maxTime, setMaxTime] = useState<number>(activeFilters?.maxTravelTimeMin ?? 45);
@@ -86,6 +87,17 @@ export function JobSearchView({
     activeFilters?.workDays ?? ['saturday', 'sunday']
   );
   const [onlyMatched, setOnlyMatched] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!activeFilters) return;
+    setEmpType(activeFilters.employmentTypes.length === 1 ? activeFilters.employmentTypes[0] : '');
+    setMinWage(activeFilters.minWageDaily);
+    setMaxDist(activeFilters.maxDistanceKm);
+    setMaxTime(activeFilters.maxTravelTimeMin);
+    setSelectedDays(activeFilters.workDays);
+    setModeFilter(activeFilters.preferredModes.length === 1 ? activeFilters.preferredModes[0] : '');
+    setKeyword(activeFilters.keywords.join(' '));
+  }, [activeFilters]);
 
   const selectedEval =
     evaluations.find((e) => e.job.id === selectedJobId) ?? evaluations[0] ?? null;
@@ -109,6 +121,7 @@ export function JobSearchView({
       maxDistanceKm: maxDist,
       maxTravelTimeMin: maxTime,
       mode: modeFilter || undefined,
+      keyword: keyword.trim() || undefined,
     });
   };
 
@@ -173,7 +186,21 @@ export function JobSearchView({
           className="mt-4 border-t border-slate-100 pt-4"
           aria-label="ตัวกรองเงื่อนไขแบบละเอียด"
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div>
+              <label htmlFor="filter-keyword" className="block text-xs font-semibold text-[#475569]">
+                คำค้นหาตำแหน่ง/ย่าน
+              </label>
+              <input
+                id="filter-keyword"
+                type="text"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="เช่น บาริสต้า, สยาม"
+                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-[#0C4A6E]"
+              />
+            </div>
+
             <div>
               <label htmlFor="filter-emp-type" className="block text-xs font-semibold text-[#475569]">
                 ประเภทงาน
@@ -322,7 +349,12 @@ export function JobSearchView({
                 onClick={() => onSelectJob(item.job.id)}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && onSelectJob(item.job.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectJob(item.job.id);
+                  }
+                }}
                 className={`cursor-pointer rounded-xl border p-4 transition-colors duration-150 ${
                   isSelected
                     ? 'border-2 border-[#0369A1] bg-white shadow-md'
@@ -376,7 +408,7 @@ export function JobSearchView({
                     </span>
                     <span>
                       สุทธิ:{' '}
-                      <strong className="text-sm text-[#16A34A]">
+                      <strong className="text-sm text-[#15803D]">
                         {item.netIncomeDailyThb !== null
                           ? `฿${item.netIncomeDailyThb.toLocaleString()}/วัน`
                           : 'รอตรวจสอบ'}
@@ -513,7 +545,7 @@ export function JobSearchView({
                   </div>
                   <div>
                     <span className="text-[#475569]">รายได้สุทธิ (Net Income):</span>
-                    <p className="text-base font-bold text-[#16A34A]">
+                    <p className="text-base font-bold text-[#15803D]">
                       {selectedEval.netIncomeDailyThb !== null ? (
                         `฿${selectedEval.netIncomeDailyThb.toLocaleString()} / วัน`
                       ) : (
