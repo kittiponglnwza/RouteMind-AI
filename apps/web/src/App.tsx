@@ -486,6 +486,8 @@ export function App() {
                 <p className="max-w-52 truncate text-xs text-fg-muted">
                   {authStatus.calendarConnected
                     ? 'เชื่อมต่อ Google Calendar แล้ว'
+                    : authStatus.email?.endsWith('@routemind.local')
+                    ? 'โหมดใช้งานทันที'
                     : authStatus.email}
                 </p>
               </div>

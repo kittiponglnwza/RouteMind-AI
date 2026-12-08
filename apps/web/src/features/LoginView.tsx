@@ -1,17 +1,14 @@
 import React, { useState } from 'react';
 import {
+  ArrowRight,
   CalendarDays,
   Check,
   ChevronDown,
   Compass,
   Copy,
-  Eye,
-  EyeOff,
-  Lock,
-  Mail,
+  ExternalLink,
   MapPin,
   Route,
-  User,
 } from 'lucide-react';
 import { type AuthStatusResponse, api, googleSignInUrl } from '../lib/api';
 
@@ -51,11 +48,6 @@ export function LoginView({
   onSignedIn: () => Promise<void>;
   onRetryConnection: () => Promise<void>;
 }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showGoogleSetup, setShowGoogleSetup] = useState(false);
@@ -67,23 +59,11 @@ export function LoginView({
       ? `${window.location.origin}/api/auth/google/callback`
       : 'http://localhost:3001/api/auth/google/callback');
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleQuickLogin = async () => {
     setErrorMessage(null);
     setSubmitting(true);
     try {
-      if (mode === 'register') {
-        await api.registerWithEmail({
-          email: email.trim(),
-          password,
-          displayName: displayName.trim() || undefined,
-        });
-      } else {
-        await api.loginWithEmail({
-          email: email.trim(),
-          password,
-        });
-      }
+      await api.quickLogin();
       await onSignedIn();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ');
@@ -102,10 +82,12 @@ export function LoginView({
     }
   };
 
+  const googleReady = Boolean(auth?.oauthConfigured);
+
   return (
     <div className="min-h-dvh bg-canvas text-fg">
-      <div className="mx-auto flex min-h-dvh max-w-[1000px] items-center px-4 py-8 sm:px-6 sm:py-10">
-        <div className="grid w-full grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center lg:gap-10">
+      <div className="mx-auto flex min-h-dvh max-w-[980px] items-center px-4 py-8 sm:px-6 sm:py-10">
+        <div className="grid w-full grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-center lg:gap-12">
           {/* Brand & Context Column */}
           <section className="min-w-0 space-y-6">
             <div className="flex items-center gap-3">
@@ -125,7 +107,7 @@ export function LoginView({
                 เข้าสู่ระบบเพื่อวางแผนงาน และเส้นทางในกรุงเทพฯ
               </h1>
               <p className="max-w-lg text-sm leading-6 text-fg-muted">
-                บันทึกพิกัดต้นทาง เปรียบเทียบเส้นทาง BTS / MRT และเก็บตารางวันทำงานไว้กับบัญชีของคุณ
+                กดเข้าสู่ระบบได้ทันที ไม่ต้องสมัครสมาชิกก่อน เพื่อบันทึกพิกัดต้นทาง เทียบเส้นทาง BTS / MRT และจัดการตารางวันทำงาน
               </p>
             </div>
 
@@ -135,7 +117,7 @@ export function LoginView({
                 <div>
                   <p className="font-medium text-fg">อ้างอิงพิกัดต้นทางและสถานีใกล้ที่สุด</p>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    เลือกสถานีรถไฟฟ้าหรือใช้ GPS เพื่อคำนวณระยะทางและค่าโดยสารจริงตามจุดเริ่มต้นของคุณ
+                    เลือกสถานีรถไฟฟ้าหรือใช้ GPS เพื่อคำนวณระยะทางและค่าโดยสารตามจุดเริ่มต้นของคุณ
                   </p>
                 </div>
               </li>
@@ -153,62 +135,31 @@ export function LoginView({
                 <div>
                   <p className="font-medium text-fg">บันทึกวันทำงานลง Google Calendar</p>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    เข้าสู่ระบบด้วย Google เพื่อเพิ่มวันทำงานลงปฏิทินโดยตรง หรือส่งออกเป็นไฟล์ .ics ได้ทันที
+                    เชื่อม Google เพื่อบันทึกวันทำงานลงปฏิทินโดยตรง หรือส่งออกเป็นไฟล์ .ics ได้ทันที
                   </p>
                 </div>
               </li>
             </ul>
           </section>
 
-          {/* Auth Card */}
+          {/* 1-Click Auth Card */}
           <section
             aria-label="เข้าสู่ระบบ RouteMind AI"
-            className="min-w-0 rounded-2xl border border-line bg-card p-5 sm:p-7"
+            className="min-w-0 space-y-5 rounded-2xl border border-line bg-card p-6 sm:p-7"
           >
-            {/* Mode Toggle */}
-            <div
-              role="tablist"
-              aria-label="เลือกรูปแบบบัญชี"
-              className="grid grid-cols-2 rounded-xl border border-line bg-well p-1 text-sm"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'login'}
-                onClick={() => {
-                  setMode('login');
-                  setErrorMessage(null);
-                }}
-                className={`min-h-10 cursor-pointer rounded-lg px-3 font-medium transition-colors ${
-                  mode === 'login'
-                    ? 'bg-card text-fg ring-1 ring-inset ring-line'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                เข้าสู่ระบบ
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'register'}
-                onClick={() => {
-                  setMode('register');
-                  setErrorMessage(null);
-                }}
-                className={`min-h-10 cursor-pointer rounded-lg px-3 font-medium transition-colors ${
-                  mode === 'register'
-                    ? 'bg-card text-fg ring-1 ring-inset ring-line'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                สมัครสมาชิก
-              </button>
+            <div className="space-y-1">
+              <h2 className="text-lg font-medium text-fg">เข้าสู่ระบบ</h2>
+              <p className="text-xs leading-5 text-fg-muted">
+                {googleReady
+                  ? 'เลือกเข้าสู่ระบบด้วย Google เพื่อเชื่อมปฏิทิน หรือเข้าใช้งานทันที'
+                  : 'กดเข้าสู่ระบบใช้งานได้ทันที ไม่ต้องสมัครสมาชิก'}
+              </p>
             </div>
 
             {serverError && (
               <div
                 role="alert"
-                className="mt-4 rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-xs text-danger"
+                className="rounded-xl border border-danger/40 bg-danger/10 p-3.5 text-xs text-danger"
               >
                 <p>{serverError}</p>
                 <button
@@ -224,51 +175,103 @@ export function LoginView({
             {initialNotice && !serverError && (
               <div
                 role="status"
-                className="mt-4 rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs text-warn"
+                className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs text-warn"
               >
                 {initialNotice}
               </div>
             )}
 
-            {/* Google OAuth Sign-In */}
-            <div className="mt-5 space-y-2.5">
-              {auth?.oauthConfigured ? (
-                <a
-                  href={googleSignInUrl}
-                  className="flex min-h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-well px-4 text-sm font-medium text-fg transition-colors hover:border-accent/60 hover:bg-sidebar"
-                >
-                  <GoogleLogo />
-                  <span>เข้าสู่ระบบด้วย Google</span>
-                </a>
+            {errorMessage && (
+              <p
+                role="alert"
+                className="rounded-xl border border-danger/40 bg-danger/10 px-3 py-2.5 text-xs text-danger"
+              >
+                {errorMessage}
+              </p>
+            )}
+
+            <div className="space-y-3">
+              {googleReady ? (
+                <>
+                  <a
+                    href={googleSignInUrl}
+                    className="flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-accent px-4 text-sm font-medium text-ink transition-colors hover:bg-accent/90"
+                  >
+                    <GoogleLogo />
+                    <span>เข้าสู่ระบบด้วย Google</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    disabled={submitting || Boolean(serverError)}
+                    onClick={() => void handleQuickLogin()}
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-well px-4 text-sm font-medium text-fg transition-colors hover:border-accent/60 hover:bg-sidebar disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span>{submitting ? 'กำลังเข้าสู่ระบบ' : 'เข้าใช้งานทันที (ยังไม่เชื่อม Google)'}</span>
+                    <ArrowRight className="h-4 w-4 text-fg-muted" aria-hidden="true" />
+                  </button>
+                </>
               ) : (
                 <>
                   <button
                     type="button"
-                    disabled
-                    className="flex min-h-11 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl border border-line bg-well/60 px-4 text-sm font-medium text-fg-muted"
+                    disabled={submitting || Boolean(serverError)}
+                    onClick={() => void handleQuickLogin()}
+                    className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <GoogleLogo />
-                    <span>เข้าสู่ระบบด้วย Google (ยังไม่ได้ตั้งค่าคีย์)</span>
+                    <span>{submitting ? 'กำลังเข้าสู่ระบบ' : 'เข้าสู่ระบบใช้งานทันที'}</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
+
+                  <div className="flex items-center gap-3 text-xs text-fg-muted">
+                    <span className="h-px flex-1 bg-line" />
+                    <span>หรือเชื่อม Google</span>
+                    <span className="h-px flex-1 bg-line" />
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setShowGoogleSetup((v) => !v)}
                     aria-expanded={showGoogleSetup}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-lg px-1 py-1 text-xs text-fg-muted hover:text-accent"
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-line bg-well px-3.5 text-sm text-fg-muted transition-colors hover:border-accent/50 hover:text-fg"
                   >
-                    <span>วิธีเปิดใช้ Google Login และ Google Calendar</span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${showGoogleSetup ? 'rotate-180' : ''}`}
-                      aria-hidden="true"
-                    />
+                    <span className="flex items-center gap-2.5">
+                      <GoogleLogo />
+                      <span>เข้าสู่ระบบด้วย Google</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                      <span>รอใส่คีย์</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${showGoogleSetup ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </span>
                   </button>
+
                   {showGoogleSetup && (
-                    <div className="space-y-2 rounded-xl border border-line bg-well p-3 text-xs leading-5 text-fg-muted">
-                      <p>
-                        ตั้งค่า Environment Variables บนเซิร์ฟเวอร์หรือ Vercel เพียง 2 ตัว:{' '}
-                        <code className="font-heading text-fg">GOOGLE_CLIENT_ID</code> และ{' '}
-                        <code className="font-heading text-fg">GOOGLE_CLIENT_SECRET</code>
+                    <div className="space-y-2.5 rounded-xl border border-line bg-well p-3.5 text-xs leading-5 text-fg-muted">
+                      <p className="text-fg">
+                        Google บังคับให้สร้าง OAuth Client ID ก่อนเปิดปุ่มล็อกอินด้วย Google
                       </p>
+                      <ol className="list-decimal space-y-1 pl-4">
+                        <li>
+                          สร้าง Web OAuth Client ที่{' '}
+                          <a
+                            href="https://console.cloud.google.com/apis/credentials"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-accent hover:underline"
+                          >
+                            Google Cloud Console
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        </li>
+                        <li>
+                          เพิ่ม <code className="font-heading text-fg">GOOGLE_CLIENT_ID</code> และ{' '}
+                          <code className="font-heading text-fg">GOOGLE_CLIENT_SECRET</code> ใน Vercel
+                          Environment Variables แล้ว Redeploy
+                        </li>
+                      </ol>
                       <div>
                         <p className="text-[11px] text-fg-muted">Authorized Redirect URI:</p>
                         <div className="mt-1 flex items-center gap-1.5">
@@ -299,142 +302,6 @@ export function LoginView({
                 </>
               )}
             </div>
-
-            {/* Divider */}
-            <div className="my-5 flex items-center gap-3 text-xs text-fg-muted">
-              <span className="h-px flex-1 bg-line" />
-              <span>หรือใช้อีเมลและรหัสผ่าน</span>
-              <span className="h-px flex-1 bg-line" />
-            </div>
-
-            {/* Email & Password Form */}
-            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-              {mode === 'register' && (
-                <label className="block space-y-1.5 text-sm">
-                  <span className="text-xs font-medium text-fg-muted">ชื่อที่แสดง</span>
-                  <div className="relative">
-                    <User
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="เช่น กิตติพงศ์"
-                      autoComplete="name"
-                      className="min-h-11 w-full rounded-xl border border-line bg-well pl-9 pr-3 text-sm text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
-                    />
-                  </div>
-                </label>
-              )}
-
-              <label className="block space-y-1.5 text-sm">
-                <span className="text-xs font-medium text-fg-muted">อีเมล</span>
-                <div className="relative">
-                  <Mail
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    autoComplete="email"
-                    className="min-h-11 w-full rounded-xl border border-line bg-well pl-9 pr-3 text-sm text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
-                  />
-                </div>
-              </label>
-
-              <label className="block space-y-1.5 text-sm">
-                <span className="text-xs font-medium text-fg-muted">รหัสผ่าน</span>
-                <div className="relative">
-                  <Lock
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={mode === 'register' ? 6 : 1}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'register' ? 'อย่างน้อย 6 ตัวอักษร' : 'กรอกรหัสผ่าน'}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    className="min-h-11 w-full rounded-xl border border-line bg-well pl-9 pr-10 text-sm text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
-                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-fg-muted hover:text-fg"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-              </label>
-
-              {errorMessage && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-danger/40 bg-danger/10 px-3 py-2.5 text-xs text-danger"
-                >
-                  {errorMessage}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting || Boolean(serverError)}
-                className="min-h-11 w-full cursor-pointer rounded-xl bg-accent px-4 text-sm font-medium text-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {submitting
-                  ? mode === 'register'
-                    ? 'กำลังสร้างบัญชี'
-                    : 'กำลังเข้าสู่ระบบ'
-                  : mode === 'register'
-                  ? 'สมัครสมาชิกและเข้าสู่ระบบ'
-                  : 'เข้าสู่ระบบ'}
-              </button>
-            </form>
-
-            <p className="mt-5 text-center text-xs text-fg-muted">
-              {mode === 'login' ? (
-                <>
-                  ยังไม่มีบัญชี?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('register');
-                      setErrorMessage(null);
-                    }}
-                    className="cursor-pointer font-medium text-accent hover:underline"
-                  >
-                    สมัครสมาชิก
-                  </button>
-                </>
-              ) : (
-                <>
-                  มีบัญชีอยู่แล้ว?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('login');
-                      setErrorMessage(null);
-                    }}
-                    className="cursor-pointer font-medium text-accent hover:underline"
-                  >
-                    เข้าสู่ระบบ
-                  </button>
-                </>
-              )}
-            </p>
           </section>
         </div>
       </div>

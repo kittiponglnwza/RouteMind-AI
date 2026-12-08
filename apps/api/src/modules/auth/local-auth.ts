@@ -96,6 +96,16 @@ export function createLocalSession(user: {
   };
 }
 
+export function createQuickSession(displayName?: string): LocalAuthSession {
+  const token = crypto.randomBytes(8).toString('hex');
+  return {
+    userId: `user-quick-${token}`,
+    email: `user-${token}@routemind.local`,
+    displayName: displayName?.trim() || 'ผู้ใช้ RouteMind',
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  };
+}
+
 function ensureDefaultPreferencesForUser(db: DatabaseSync, userId: string): string {
   const existing = db
     .prepare('SELECT id FROM user_preferences WHERE user_id = ? LIMIT 1')

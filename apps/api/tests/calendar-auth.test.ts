@@ -58,6 +58,33 @@ describe('Unified Login (Email/Password + Google OAuth) & Calendar Scheduling AP
     expect(body).not.toHaveProperty('clientSecret');
   });
 
+  it('supports instant 1-click quick login without registration and logs out cleanly', async () => {
+    const quickRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/quick-login',
+    });
+    expect(quickRes.statusCode).toBe(200);
+    expect(quickRes.json().signedIn).toBe(true);
+    const cookie = extractCookies(quickRes.headers['set-cookie']);
+    expect(cookie).toContain('routemind_session=');
+
+    const statusRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/status',
+      headers: { cookie },
+    });
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.json().signedIn).toBe(true);
+
+    const logoutRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/logout',
+      headers: { cookie },
+    });
+    expect(logoutRes.statusCode).toBe(200);
+    expect(logoutRes.json().signedIn).toBe(false);
+  });
+
   it('registers, logs in, scopes calendar events per signed-in user, exports .ics, and logs out', async () => {
     // 1. Register new email account
     const regRes = await app.inject({

@@ -230,6 +230,17 @@ export const api = {
 
   getGoogleAuthStatus: () => requestJson<AuthStatusResponse>('/api/auth/google/status'),
 
+  quickLogin: () =>
+    requestJson<{
+      signedIn: boolean;
+      authProvider: 'email';
+      calendarConnected: boolean;
+      email: string;
+      displayName: string;
+    }>('/api/auth/quick-login', {
+      method: 'POST',
+    }),
+
   loginWithEmail: (input: { email: string; password: string }) =>
     requestJson<{
       signedIn: boolean;

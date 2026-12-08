@@ -36,6 +36,7 @@ import {
   authenticateLocalUser,
   clearLocalSessionCookie,
   createLocalSession,
+  createQuickSession,
   ensureLocalSessionUser,
   getLocalSession,
   localSessionCookie,
@@ -286,6 +287,28 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.get('/api/auth/status', async (req) => buildAuthStatus(req));
 
   app.get('/api/auth/google/status', async (req) => buildAuthStatus(req));
+
+  app.post('/api/auth/quick-login', async (req, reply) => {
+    const body = (req.body ?? {}) as { displayName?: unknown };
+    const displayName =
+      typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim().slice(0, 80)
+        : undefined;
+    const session = createQuickSession(displayName);
+    ensureLocalSessionUser(db, session);
+    const secure = isGoogleOAuthSecure(req);
+    reply.header('Set-Cookie', [
+      localSessionCookie(session, secure),
+      clearGoogleSessionCookie(secure),
+    ]);
+    return {
+      signedIn: true,
+      authProvider: 'email',
+      calendarConnected: false,
+      email: session.email,
+      displayName: session.displayName,
+    };
+  });
 
   app.post('/api/auth/register', async (req, reply) => {
     const body = RegisterSchema.parse(req.body ?? {});
