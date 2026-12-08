@@ -44,6 +44,16 @@ export interface SearchFilterState {
   keywords: string[];
 }
 
+export interface AuthStatusResponse {
+  oauthConfigured: boolean;
+  signedIn: boolean;
+  authProvider: 'google' | 'email' | null;
+  calendarConnected: boolean;
+  email: string | null;
+  displayName: string | null;
+  redirectUri?: string;
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
 export const googleSignInUrl = `${API_BASE}/api/auth/google`;
 export const calendarIcsUrl = (eventId: string) =>
@@ -62,15 +72,30 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     credentials: 'include',
     headers,
   });
-  const data = await res.json();
+  const rawText = await res.text();
+  let data: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+  }
   if (!res.ok) {
-    const err = new Error(data?.reason || data?.error || `HTTP ${res.status}`) as Error & {
+    const serverMsg =
+      (typeof data?.reason === 'string' && data.reason) ||
+      (typeof data?.error === 'string' && data.error) ||
+      `เชื่อมต่อ API ไม่สำเร็จ (HTTP ${res.status})`;
+    const err = new Error(serverMsg) as Error & {
       status?: number;
       payload?: unknown;
     };
     err.status = res.status;
-    err.payload = data;
+    err.payload = data ?? rawText;
     throw err;
+  }
+  if (data === null) {
+    throw new Error('เซิร์ฟเวอร์ส่งข้อมูลที่ไม่ใช่ JSON กลับมา กรุณาตรวจสอบการตั้งค่า API');
   }
   return data as T;
 }
@@ -201,14 +226,36 @@ export const api = {
       message: string;
     }>('/api/agent/discover', { method: 'POST' }),
 
-  getGoogleAuthStatus: () =>
+  getAuthStatus: () => requestJson<AuthStatusResponse>('/api/auth/status'),
+
+  getGoogleAuthStatus: () => requestJson<AuthStatusResponse>('/api/auth/google/status'),
+
+  loginWithEmail: (input: { email: string; password: string }) =>
     requestJson<{
-      oauthConfigured: boolean;
       signedIn: boolean;
+      authProvider: 'email';
       calendarConnected: boolean;
-      email: string | null;
-      displayName: string | null;
-    }>('/api/auth/google/status'),
+      email: string;
+      displayName: string;
+    }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  registerWithEmail: (input: { email: string; password: string; displayName?: string }) =>
+    requestJson<{
+      signedIn: boolean;
+      authProvider: 'email';
+      calendarConnected: boolean;
+      email: string;
+      displayName: string;
+    }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  signOut: () =>
+    requestJson<{ signedIn: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   signOutGoogle: () =>
     requestJson<{ signedIn: boolean }>('/api/auth/google/logout', { method: 'POST' }),

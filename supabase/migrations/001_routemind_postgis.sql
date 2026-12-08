@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE NOT NULL,
   display_name TEXT NOT NULL,
   google_sub TEXT UNIQUE,
+  password_hash TEXT,
   home_location_id UUID REFERENCES locations(id) ON DELETE SET NULL,
   gps_consent_granted BOOLEAN NOT NULL DEFAULT FALSE,
   gps_consent_at TIMESTAMPTZ,
@@ -91,6 +92,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   scam_flags JSONB NOT NULL DEFAULT '[]'::jsonb,
   verification_status TEXT NOT NULL DEFAULT 'verified' CHECK (verification_status IN ('verified', 'needs_review', 'unverified')),
   posted_at TIMESTAMPTZ,
+  feed_last_seen_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(content_fingerprint);

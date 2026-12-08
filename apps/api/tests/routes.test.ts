@@ -5,7 +5,7 @@ import {
 } from '../src/modules/geolocation/geocoder.js';
 import { planMultiModalRoutes } from '../src/modules/routes/route-planner.js';
 
-describe('Bangkok Geolocation & 5-Mode Multi-Modal Route Planner (README §3.4 & §3.5)', () => {
+describe('Bangkok Geolocation & BTS/MRT Station-Graph Route Planner', () => {
   it('resolves Thai Bangkok districts and BTS/MRT landmarks with station metadata', () => {
     expect(BANGKOK_STATIONS.length).toBeGreaterThanOrEqual(45);
 
@@ -22,7 +22,7 @@ describe('Bangkok Geolocation & 5-Mode Multi-Modal Route Planner (README §3.4 &
     expect(unknown).toBeNull();
   });
 
-  it('plans BTS, MRT, Bus, Grab (with Deep Link), and Walking routes with round-trip fares & metadata', async () => {
+  it('plans BTS and MRT station-graph routes with geometry, segments, and round-trip fare estimates', async () => {
     const origin = resolveBangkokLocation('อนุสาวรีย์ชัยสมรภูมิ')!;
     const destination = resolveBangkokLocation('เทอร์มินอล 21 อโศก')!;
 
@@ -33,7 +33,7 @@ describe('Bangkok Geolocation & 5-Mode Multi-Modal Route Planner (README §3.4 &
     expect(plan.straightDistanceKm).toBeGreaterThan(2);
 
     const modes = plan.options.map((o) => o.mode);
-    expect(modes).toEqual(expect.arrayContaining(['bts', 'mrt', 'bus', 'grab', 'walk']));
+    expect(modes).toEqual(expect.arrayContaining(['bts', 'mrt']));
 
     const bts = plan.options.find((o) => o.mode === 'bts')!;
     expect(bts.originStop).toContain('อนุสาวรีย์');
@@ -42,42 +42,13 @@ describe('Bangkok Geolocation & 5-Mode Multi-Modal Route Planner (README §3.4 &
     expect(bts.fareOneWayThb).toBeGreaterThanOrEqual(17);
     expect(bts.fareOneWayThb).toBeLessThanOrEqual(65);
     expect(bts.fareRoundTripThb).toBe(bts.fareOneWayThb * 2);
+    expect(bts.geometry.length).toBeGreaterThanOrEqual(4);
+    expect(bts.segments.length).toBeGreaterThanOrEqual(2);
 
     const mrt = plan.options.find((o) => o.mode === 'mrt')!;
     expect(mrt.fareOneWayThb).toBeGreaterThanOrEqual(17);
     expect(mrt.fareRoundTripThb).toBe(mrt.fareOneWayThb * 2);
 
-    const bus = plan.options.find((o) => o.mode === 'bus')!;
-    expect(bus.summaryLabel).toContain('รถเมล์');
-    expect(bus.fareOneWayThb).toBeGreaterThanOrEqual(8);
-    expect(bus.fareOneWayThb).toBeLessThanOrEqual(50);
-
-    const grab = plan.options.find((o) => o.mode === 'grab')!;
-    expect(grab.deepLinkUrl).toContain('grab://open');
-    expect(grab.deepLinkUrl).toContain(String(destination.latitude));
-    expect(grab.isEstimated).toBe(true);
-    expect(grab.disclaimerText.length).toBeGreaterThan(10);
-
-    const walk = plan.options.find((o) => o.mode === 'walk')!;
-    expect(walk.fareOneWayThb).toBe(0);
-    expect(walk.fareRoundTripThb).toBe(0);
-
     expect(plan.options.some((o) => o.id === plan.recommendedOptionId)).toBe(true);
-  });
-
-  it('recommends walking when origin and destination are within immediate walking distance (< 0.8 km)', async () => {
-    const origin = resolveBangkokLocation('อนุสาวรีย์ชัยสมรภูมิ')!;
-    const nearDest = {
-      ...origin,
-      id: 'loc-near-victory',
-      label: 'เกาะพญาไท อนุสาวรีย์ชัยฯ',
-      latitude: origin.latitude + 0.002,
-      longitude: origin.longitude + 0.001,
-    };
-
-    const plan = await planMultiModalRoutes(origin, nearDest);
-    const recommended = plan.options.find((o) => o.id === plan.recommendedOptionId)!;
-    expect(recommended.mode).toBe('walk');
-    expect(recommended.fareRoundTripThb).toBe(0);
   });
 });

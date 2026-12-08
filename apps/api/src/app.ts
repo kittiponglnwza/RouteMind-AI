@@ -1,9 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
-import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { ZodError } from 'zod';
+import { ZodError, z } from 'zod';
 import {
   type DashboardSummary,
   type EmploymentType,
@@ -19,6 +18,7 @@ import { seedDatabase } from './db/seed.js';
 import {
   clearGoogleSessionCookie,
   clearGoogleStateCookie,
+  deleteGoogleCalendarEvent,
   exchangeGoogleCode,
   getGoogleSession,
   googleAuthorizationUrl,
@@ -26,11 +26,21 @@ import {
   googleSessionCookie,
   googleStateCookie,
   insertGoogleCalendarEvent,
-  deleteGoogleCalendarEvent,
   isGoogleOAuthSecure,
   makeGoogleOAuthState,
   matchesGoogleOAuthState,
+  resolveFrontendAppUrl,
+  resolveGoogleRedirectUri,
 } from './modules/auth/google-oauth.js';
+import {
+  authenticateLocalUser,
+  clearLocalSessionCookie,
+  createLocalSession,
+  ensureLocalSessionUser,
+  getLocalSession,
+  localSessionCookie,
+  registerLocalUser,
+} from './modules/auth/local-auth.js';
 import {
   calendarEventToIcs,
   createCalendarEvent,
@@ -40,7 +50,6 @@ import {
   type CreateCalendarEventInput,
 } from './modules/calendar/calendar.js';
 import { BANGKOK_STATIONS } from './modules/geolocation/geocoder.js';
-import { geocodeBangkokLocation } from './modules/geolocation/google-geocoder.js';
 import { runAgentDiscoveryScan } from './modules/discovery/auto-agent.js';
 import {
   type SearchFilterCriteria,
@@ -49,7 +58,6 @@ import {
 } from './modules/matching-ranking/evaluator.js';
 import { planMultiModalRoutes, planOnlineJobRoute } from './modules/routes/route-planner.js';
 import {
-  createNotificationForMatch,
   ensureGoogleUser,
   getApplicationStatusMap,
   getJobById,
@@ -68,6 +76,17 @@ import {
   updateUserPreferences,
   upsertApplication,
 } from './modules/jobs/repository.js';
+
+const RegisterSchema = z.object({
+  email: z.string().trim().email('กรุณากรอกอีเมลให้ถูกต้อง'),
+  password: z.string().min(6, 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร').max(128, 'รหัสผ่านยาวเกินไป'),
+  displayName: z.string().trim().max(80, 'ชื่อที่แสดงยาวเกินไป').optional(),
+});
+
+const LoginSchema = z.object({
+  email: z.string().trim().email('กรุณากรอกอีเมลให้ถูกต้อง'),
+  password: z.string().min(1, 'กรุณากรอกรหัสผ่าน').max(128),
+});
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -93,10 +112,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(cors, { origin: true, credentials: true });
 
   app.addHook('preHandler', async (req, reply) => {
+    const pathname = req.url.split('?')[0];
     const publicPath =
-      req.url === '/api/health' || req.url.startsWith('/api/auth/google');
-    if (publicPath || !googleOAuthConfigured() || getGoogleSession(req.headers.cookie)) return;
-    return reply.status(401).send({ error: 'กรุณาเข้าสู่ระบบ Google ก่อนใช้งานข้อมูลส่วนตัว' });
+      pathname === '/api/health' ||
+      pathname === '/api/stations' ||
+      pathname.startsWith('/api/auth/');
+    if (
+      publicPath ||
+      !googleOAuthConfigured() ||
+      getGoogleSession(req.headers.cookie) ||
+      getLocalSession(req.headers.cookie)
+    ) {
+      return;
+    }
+    return reply.status(401).send({ error: 'กรุณาเข้าสู่ระบบก่อนใช้งานข้อมูลส่วนตัว' });
   });
 
   // Allow empty JSON body (e.g. POST /api/agent/discover with Content-Type: application/json and '')
@@ -166,8 +195,51 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   }
 
   function activeUserId(req: { headers: { cookie?: string } }): string {
-    const session = getGoogleSession(req.headers.cookie);
-    return session ? ensureGoogleUser(db, session).id : 'user-default';
+    const googleSession = getGoogleSession(req.headers.cookie);
+    if (googleSession) return ensureGoogleUser(db, googleSession).id;
+    const localSession = getLocalSession(req.headers.cookie);
+    if (localSession) return ensureLocalSessionUser(db, localSession).id;
+    return 'user-default';
+  }
+
+  function buildAuthStatus(req: {
+    protocol?: string;
+    headers: Record<string, string | string[] | undefined>;
+  }) {
+    const cookieHeader = typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined;
+    const googleSession = getGoogleSession(cookieHeader);
+    if (googleSession) {
+      return {
+        oauthConfigured: googleOAuthConfigured(),
+        signedIn: true,
+        authProvider: 'google' as const,
+        calendarConnected: Boolean(googleSession.calendarGranted),
+        email: googleSession.email,
+        displayName: googleSession.name,
+        redirectUri: resolveGoogleRedirectUri(req),
+      };
+    }
+    const localSession = getLocalSession(cookieHeader);
+    if (localSession) {
+      return {
+        oauthConfigured: googleOAuthConfigured(),
+        signedIn: true,
+        authProvider: 'email' as const,
+        calendarConnected: false,
+        email: localSession.email,
+        displayName: localSession.displayName,
+        redirectUri: resolveGoogleRedirectUri(req),
+      };
+    }
+    return {
+      oauthConfigured: googleOAuthConfigured(),
+      signedIn: false,
+      authProvider: null,
+      calendarConnected: false,
+      email: null,
+      displayName: null,
+      redirectUri: resolveGoogleRedirectUri(req),
+    };
   }
 
   async function computeEvaluationsForCurrentUser(
@@ -211,54 +283,111 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     timestamp: new Date().toISOString(),
   }));
 
-  app.get('/api/auth/google/status', async (req) => {
-    const session = getGoogleSession(req.headers.cookie);
+  app.get('/api/auth/status', async (req) => buildAuthStatus(req));
+
+  app.get('/api/auth/google/status', async (req) => buildAuthStatus(req));
+
+  app.post('/api/auth/register', async (req, reply) => {
+    const body = RegisterSchema.parse(req.body ?? {});
+    const user = registerLocalUser(db, body);
+    const session = createLocalSession(user);
+    const secure = isGoogleOAuthSecure(req);
+    reply.header('Set-Cookie', [
+      localSessionCookie(session, secure),
+      clearGoogleSessionCookie(secure),
+    ]);
+    return reply.status(201).send({
+      signedIn: true,
+      authProvider: 'email',
+      calendarConnected: false,
+      email: user.email,
+      displayName: user.displayName,
+    });
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    const body = LoginSchema.parse(req.body ?? {});
+    const user = authenticateLocalUser(db, body);
+    if (!user) {
+      return reply.status(401).send({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' });
+    }
+    const session = createLocalSession(user);
+    const secure = isGoogleOAuthSecure(req);
+    reply.header('Set-Cookie', [
+      localSessionCookie(session, secure),
+      clearGoogleSessionCookie(secure),
+    ]);
     return {
-      oauthConfigured: googleOAuthConfigured(),
-      signedIn: Boolean(session),
-      calendarConnected: Boolean(session),
-      email: session?.email ?? null,
-      displayName: session?.name ?? null,
+      signedIn: true,
+      authProvider: 'email',
+      calendarConnected: false,
+      email: user.email,
+      displayName: user.displayName,
     };
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    const secure = isGoogleOAuthSecure(req);
+    reply.header('Set-Cookie', [
+      clearLocalSessionCookie(secure),
+      clearGoogleSessionCookie(secure),
+    ]);
+    return { signedIn: false };
   });
 
   app.get('/api/auth/google', async (req, reply) => {
     if (!googleOAuthConfigured()) {
-      return reply.status(503).send({ error: 'ยังไม่ได้ตั้งค่า Google OAuth' });
+      return reply.status(503).send({
+        error: 'ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID และ GOOGLE_CLIENT_SECRET บนเซิร์ฟเวอร์',
+      });
     }
     const state = makeGoogleOAuthState();
-    reply.header('Set-Cookie', googleStateCookie(state, isGoogleOAuthSecure(req.protocol)));
-    return reply.redirect(googleAuthorizationUrl(state));
+    const redirectUri = resolveGoogleRedirectUri(req);
+    reply.header('Set-Cookie', googleStateCookie(state, isGoogleOAuthSecure(req)));
+    return reply.redirect(googleAuthorizationUrl(state, redirectUri));
   });
 
   app.get('/api/auth/google/callback', async (req, reply) => {
     const query = (req.query ?? {}) as { code?: string; state?: string; error?: string };
-    const secure = isGoogleOAuthSecure(req.protocol);
-    const frontendUrl = process.env.WEB_APP_URL?.trim() || 'http://localhost:5173/';
+    const secure = isGoogleOAuthSecure(req);
+    const buildFrontendRedirect = (status: 'connected' | 'failed', reason?: string) => {
+      const target = new URL(resolveFrontendAppUrl(req));
+      target.searchParams.set('googleAuth', status);
+      if (reason) target.searchParams.set('reason', reason);
+      return target.toString();
+    };
     if (query.error || !query.code || !query.state || !googleOAuthConfigured()) {
       reply.header('Set-Cookie', [clearGoogleStateCookie(secure), clearGoogleSessionCookie(secure)]);
-      return reply.redirect(`${frontendUrl}?googleAuth=failed`);
+      return reply.redirect(
+        buildFrontendRedirect('failed', query.error ? 'access_denied' : 'missing_code')
+      );
     }
     if (!matchesGoogleOAuthState(req.headers.cookie, query.state)) {
       reply.header('Set-Cookie', clearGoogleStateCookie(secure));
-      return reply.status(400).send({ error: 'Google OAuth state ไม่ตรงกัน กรุณาเริ่มเชื่อมต่อใหม่' });
+      return reply.redirect(buildFrontendRedirect('failed', 'state_mismatch'));
     }
     try {
-      const session = await exchangeGoogleCode(query.code);
+      const redirectUri = resolveGoogleRedirectUri(req);
+      const session = await exchangeGoogleCode(query.code, redirectUri);
       ensureGoogleUser(db, session);
       reply.header('Set-Cookie', [
         googleSessionCookie(session, secure),
         clearGoogleStateCookie(secure),
+        clearLocalSessionCookie(secure),
       ]);
-      return reply.redirect(`${frontendUrl}?googleAuth=connected`);
+      return reply.redirect(buildFrontendRedirect('connected'));
     } catch {
       reply.header('Set-Cookie', clearGoogleStateCookie(secure));
-      return reply.redirect(`${frontendUrl}?googleAuth=failed`);
+      return reply.redirect(buildFrontendRedirect('failed', 'token_exchange_failed'));
     }
   });
 
   app.post('/api/auth/google/logout', async (req, reply) => {
-    reply.header('Set-Cookie', clearGoogleSessionCookie(isGoogleOAuthSecure(req.protocol)));
+    const secure = isGoogleOAuthSecure(req);
+    reply.header('Set-Cookie', [
+      clearGoogleSessionCookie(secure),
+      clearLocalSessionCookie(secure),
+    ]);
     return { signedIn: false };
   });
 
@@ -570,13 +699,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     };
     const session = getGoogleSession(req.headers.cookie);
     let googleEventId: string | null = null;
-    if (session) {
+    if (session?.calendarGranted) {
       try {
-        googleEventId = await insertGoogleCalendarEvent(session, {
+        const inserted = await insertGoogleCalendarEvent(session, {
           ...input,
           locationText: input.locationText ?? '',
           notes: input.notes ?? '',
         });
+        googleEventId = inserted.googleEventId;
+        if (inserted.refreshedSession) {
+          reply.header(
+            'Set-Cookie',
+            googleSessionCookie(inserted.refreshedSession, isGoogleOAuthSecure(req))
+          );
+        }
       } catch (error) {
         return reply.status(502).send({
           error: error instanceof Error ? error.message : 'เพิ่มกิจกรรมลง Google Calendar ไม่สำเร็จ',
@@ -611,7 +747,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         return reply.status(401).send({ error: 'กรุณาเชื่อม Google Calendar อีกครั้งก่อนลบกิจกรรม' });
       }
       try {
-        await deleteGoogleCalendarEvent(session, event.googleEventId);
+        const deleted = await deleteGoogleCalendarEvent(session, event.googleEventId);
+        if (deleted.refreshedSession) {
+          reply.header(
+            'Set-Cookie',
+            googleSessionCookie(deleted.refreshedSession, isGoogleOAuthSecure(req))
+          );
+        }
       } catch (error) {
         return reply.status(502).send({
           error: error instanceof Error ? error.message : 'ลบกิจกรรมจาก Google Calendar ไม่สำเร็จ',

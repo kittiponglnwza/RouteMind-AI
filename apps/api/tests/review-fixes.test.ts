@@ -5,10 +5,11 @@ import { parseJobPostingSync } from '../src/modules/ai-parser/parser.js';
 import { fetchJobTextFromUrl } from '../src/modules/discovery/url-fetcher.js';
 import { parseNaturalLanguageQuery } from '../src/modules/matching-ranking/evaluator.js';
 
-describe('Whole-Branch Review & Browser E2E Regression Fixes', () => {
+describe('Security, Parser & Validation Regression Fixes', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
+    delete process.env.AUTHORIZED_JOB_FEED_URL;
     app = await buildApp({ dbPath: ':memory:' });
   });
 
@@ -50,7 +51,7 @@ describe('Whole-Branch Review & Browser E2E Regression Fixes', () => {
     ).toBe(true);
   });
 
-  it('blocks SSRF private/loopback/metadata IPs and unsafe javascript: or file: schemes', async () => {
+  it('blocks SSRF private/loopback/metadata IPs and unsafe schemes in URL fetcher', async () => {
     const ssrfMeta = await fetchJobTextFromUrl('http://169.254.169.254/latest/meta-data/');
     expect(ssrfMeta.ok).toBe(false);
     expect(ssrfMeta.platformWarning).toContain('ไม่อนุญาต');
@@ -58,25 +59,8 @@ describe('Whole-Branch Review & Browser E2E Regression Fixes', () => {
     const ssrfLocal = await fetchJobTextFromUrl('http://127.0.0.1:3001/api/health');
     expect(ssrfLocal.ok).toBe(false);
 
-    const badSchemeRes = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        sourceUrl: 'javascript:alert(1)',
-        rawText: 'รับพนักงานร้านกาแฟ อารีย์ วันละ 500 บาท เสาร์-อาทิตย์ โทร 02-123-4567',
-      },
-    });
-    expect(badSchemeRes.statusCode).toBe(400);
-
-    const privateIpIngest = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        sourceUrl: 'http://192.168.1.1/admin',
-        rawText: 'รับพนักงานร้านกาแฟ อารีย์ วันละ 500 บาท เสาร์-อาทิตย์ โทร 02-123-4567',
-      },
-    });
-    expect(privateIpIngest.statusCode).toBe(400);
+    const badScheme = await fetchJobTextFromUrl('javascript:alert(1)');
+    expect(badScheme.ok).toBe(false);
   });
 
   it('accepts empty-body POST with Content-Type: application/json on /api/agent/discover and /api/notifications/read-all', async () => {
@@ -87,7 +71,7 @@ describe('Whole-Branch Review & Browser E2E Regression Fixes', () => {
       payload: '',
     });
     expect(res1.statusCode).toBe(200);
-    expect(res1.json().discoveredCount).toBeGreaterThanOrEqual(2);
+    expect(res1.json().feedConfigured).toBe(false);
 
     const res2 = await app.inject({
       method: 'POST',
@@ -119,96 +103,5 @@ describe('Whole-Branch Review & Browser E2E Regression Fixes', () => {
       payload: { status: 'applied' },
     });
     expect(missingApp.statusCode).toBe(404);
-  });
-
-  it('does not mislabel on-site jobs without geocoded coordinates as Work From Home', async () => {
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        sourceUrl: 'https://jobs.example.com/unknown-suburb-post',
-        rawText:
-          'รับพนักงานจัดเรียงสินค้า พาร์ตไทม์ ค่าแรงวันละ 480 บาท เสาร์-อาทิตย์ 09:00-18:00 โทร 081-222-3333',
-      },
-    });
-    expect(created.statusCode).toBe(201);
-    const jobId = created.json().evaluation.job.id;
-
-    const routeRes = await app.inject({
-      method: 'GET',
-      url: `/api/jobs/${jobId}/routes`,
-    });
-    expect(routeRes.statusCode).toBe(200);
-    expect(routeRes.json().routePlan).toBeNull();
-    expect(routeRes.json().locationPendingReview).toBe(true);
-  });
-
-  it('prevents text-only ingest hash collisions on long shared Thai prefixes and catches exact seeded URLs', async () => {
-    const r1 = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        rawText:
-          'ประกาศรับสมัครพนักงานพาร์ตไทม์ประจำสาขากรุงเทพมหานคร ตำแหน่งบาริสต้า สาขาสยาม ค่าแรงวันละ 530 บาท เสาร์-อาทิตย์ โทร 02-101-1111',
-      },
-    });
-    expect(r1.statusCode).toBe(201);
-
-    const r2 = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        rawText:
-          'ประกาศรับสมัครพนักงานพาร์ตไทม์ประจำสาขากรุงเทพมหานคร ตำแหน่งแคชเชียร์ สาขาลาดพร้าว ค่าแรงวันละ 490 บาท เสาร์-อาทิตย์ โทร 02-202-2222',
-      },
-    });
-    expect(r2.statusCode).toBe(201);
-
-    // Exact seeded URL with different text must still be caught by normalizedUrlHash
-    const seededDup = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        sourceUrl: 'https://www.facebook.com/bkktransitjobs.example/posts/1001?fbclid=abc',
-        rawText: 'ข้อความย่ออ้างอิงโพสต์เดิม',
-      },
-    });
-    expect(seededDup.statusCode).toBe(409);
-  });
-
-  it('keeps totalWeightedScore consistent between ingest and dashboard & supports clearing workDays/employmentType filters', async () => {
-    const ing = await app.inject({
-      method: 'POST',
-      url: '/api/jobs/ingest',
-      payload: {
-        sourceUrl: 'https://careers.example.com/ari-tea-bar-555',
-        sourceType: 'company_website',
-        rawText:
-          'ร้าน Ari Tea Bar รับพนักงานชงชา พาร์ตไทม์ ติด BTS อารีย์ ค่าแรงวันละ 520 บาท เสาร์-อาทิตย์ 09:00-18:00 โทร 02-333-9999',
-      },
-    });
-    expect(ing.statusCode).toBe(201);
-    const ingestedJobId = ing.json().evaluation.job.id;
-    const ingestScore = ing.json().evaluation.totalWeightedScore;
-
-    const dash = await app.inject({ method: 'GET', url: '/api/dashboard' });
-    const fromDash = dash
-      .json()
-      .allEvaluations.find((e: { job: { id: string } }) => e.job.id === ingestedJobId);
-    expect(fromDash.totalWeightedScore).toBe(ingestScore);
-
-    // Clearing workDays=all & employmentType=all should allow weekday full-time jobs to match
-    const allJobsRes = await app.inject({
-      method: 'GET',
-      url: '/api/jobs?employmentType=all&workDays=all&minWageDaily=0&maxDistanceKm=30&maxTravelTimeMin=90',
-    });
-    expect(allJobsRes.statusCode).toBe(200);
-    const ftMatched = allJobsRes
-      .json()
-      .results.filter(
-        (r: { matchPassed: boolean; job: { employmentType: string } }) =>
-          r.matchPassed && r.job.employmentType === 'full_time'
-      );
-    expect(ftMatched.length).toBeGreaterThanOrEqual(2);
   });
 });

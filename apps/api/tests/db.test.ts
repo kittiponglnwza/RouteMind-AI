@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createDatabase } from '../src/db/database.js';
 import { seedDatabase } from '../src/db/seed.js';
 
-describe('11-Table Database Schema & Seed Integrity (README §6 & §9)', () => {
-  it('creates all 11 required tables from README §6', () => {
+describe('Database Schema & Live-Feed-Only Seed Integrity', () => {
+  it('creates all required core tables including calendar_events and app_migrations', () => {
     const db = createDatabase(':memory:');
     const rows = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -12,7 +12,9 @@ describe('11-Table Database Schema & Seed Integrity (README §6 & §9)', () => {
 
     expect(tableNames).toEqual(
       [
+        'app_migrations',
         'applications',
+        'calendar_events',
         'job_scores',
         'job_sources',
         'jobs',
@@ -28,33 +30,16 @@ describe('11-Table Database Schema & Seed Integrity (README §6 & §9)', () => {
     db.close();
   });
 
-  it('seeds >= 15 realistic Bangkok jobs with 100% source_url attribution and edge cases', () => {
+  it('starts with 0 fake hardcoded jobs and creates default user/preferences idempotently', () => {
     const db = createDatabase(':memory:');
     seedDatabase(db);
 
-    const jobs = db.prepare('SELECT * FROM jobs').all() as Array<{
-      id: string;
-      source_url: string;
-      missing_fields_json: string;
-      scam_risk_score: number;
-      verification_status: string;
-    }>;
+    const jobCount = (db.prepare('SELECT COUNT(*) as c FROM jobs').get() as { c: number }).c;
+    expect(jobCount).toBe(0);
 
-    expect(jobs.length).toBeGreaterThanOrEqual(15);
-    for (const job of jobs) {
-      expect(job.source_url).toMatch(/^https?:\/\//);
-    }
-
-    const incompleteJobs = jobs.filter((j) => JSON.parse(j.missing_fields_json).length > 0);
-    expect(incompleteJobs.length).toBeGreaterThanOrEqual(2);
-
-    const scamFlaggedJobs = jobs.filter((j) => j.scam_risk_score >= 60);
-    expect(scamFlaggedJobs.length).toBeGreaterThanOrEqual(1);
-
-    // Seed should remain idempotent if invoked twice
     seedDatabase(db);
-    const jobsAfterReseed = db.prepare('SELECT COUNT(*) as c FROM jobs').get() as { c: number };
-    expect(jobsAfterReseed.c).toBe(jobs.length);
+    const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
+    expect(userCount).toBe(1);
 
     db.close();
   });
@@ -63,28 +48,25 @@ describe('11-Table Database Schema & Seed Integrity (README §6 & §9)', () => {
     const db = createDatabase(':memory:');
     seedDatabase(db);
 
-    const first = db.prepare('SELECT source_id, normalized_url_hash FROM jobs LIMIT 1').get() as {
-      source_id: string;
-      normalized_url_hash: string;
-    };
+    db.prepare(
+      `INSERT INTO job_sources (id, source_type, name, base_url, reliability_base_score, is_authorized_feed)
+       VALUES ('src-test', 'job_website', 'test.org', 'https://test.org', 90, 1)`
+    ).run();
+
+    db.prepare(
+      `INSERT INTO jobs (
+        id, source_id, source_url, normalized_url_hash, content_fingerprint,
+        title, description, raw_text, employment_type
+      ) VALUES ('job-1', 'src-test', 'https://test.org/1', 'hash-1', 'fp-1', 'Title 1', 'Desc', 'Raw', 'part_time')`
+    ).run();
 
     expect(() => {
       db.prepare(
         `INSERT INTO jobs (
           id, source_id, source_url, normalized_url_hash, content_fingerprint,
           title, description, raw_text, employment_type
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        'dup-id-1',
-        first.source_id,
-        'https://example.com/dup',
-        first.normalized_url_hash,
-        'fp-dup',
-        'Dup Title',
-        'Dup Desc',
-        'Dup Raw',
-        'part_time'
-      );
+        ) VALUES ('job-2', 'src-test', 'https://test.org/1', 'hash-1', 'fp-2', 'Dup', 'Desc', 'Raw', 'part_time')`
+      ).run();
     }).toThrow();
 
     db.close();

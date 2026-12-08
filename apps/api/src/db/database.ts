@@ -43,6 +43,7 @@ export function createDatabase(dbFilePath = ':memory:'): DatabaseSyncType {
       email TEXT UNIQUE NOT NULL,
       display_name TEXT NOT NULL,
       google_sub TEXT UNIQUE,
+      password_hash TEXT,
       home_location_id TEXT REFERENCES locations(id) ON DELETE SET NULL,
       gps_consent_granted INTEGER NOT NULL DEFAULT 0,
       gps_consent_at TEXT,
@@ -222,6 +223,9 @@ export function createDatabase(dbFilePath = ':memory:'): DatabaseSyncType {
   );
   if (!userColumns.has('google_sub')) {
     db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+  }
+  if (!userColumns.has('password_hash')) {
+    db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
 
