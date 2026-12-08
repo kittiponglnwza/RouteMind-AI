@@ -109,14 +109,14 @@ export function IngestJobView({
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left Form */}
-      <section className="rounded-2xl border border-[#BAE6FD] bg-white p-6 shadow-sm lg:col-span-7">
+      <section className="rounded-2xl border border-line bg-card p-6 shadow-sm lg:col-span-7">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-[#0369A1]" aria-hidden="true" />
-          <h2 className="font-heading text-lg font-bold text-[#0C4A6E]">
+          <Sparkles className="h-5 w-5 text-accent" aria-hidden="true" />
+          <h2 className="font-heading text-lg font-bold text-fg">
             เพิ่มประกาศงานใหม่ & วิเคราะห์ด้วย AI Job Parser
           </h2>
         </div>
-        <p className="mt-1 text-xs text-[#475569]">
+        <p className="mt-1 text-xs text-fg-muted">
           วาง URL ต้นฉบับ (Facebook Page, เว็บหางาน, เว็บบริษัท) พร้อมข้อความประกาศ ระบบจะสกัดโครงสร้างข้อมูล ตรวจประกาศซ้ำ และประเมินความเสี่ยงโดยไม่สร้างข้อมูลที่ขาดหายขึ้นเอง
         </p>
 
@@ -134,7 +134,7 @@ export function IngestJobView({
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className="cursor-pointer rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-3 py-1.5 text-xs font-semibold text-[#0369A1] transition-colors hover:bg-sky-100"
+              className="cursor-pointer rounded-lg border border-line bg-well px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/15"
             >
               {ex.label}
             </button>
@@ -144,7 +144,7 @@ export function IngestJobView({
         <form onSubmit={handlePreview} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label htmlFor="ingest-url" className="block text-xs font-semibold text-[#0C4A6E]">
+              <label htmlFor="ingest-url" className="block text-xs font-semibold text-fg">
                 URL ต้นฉบับของประกาศงาน (เก็บไว้ตรวจสอบย้อนหลัง 100%)
               </label>
               <div className="relative mt-1">
@@ -155,20 +155,20 @@ export function IngestJobView({
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
                   placeholder="https://..."
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0C4A6E] focus:border-[#0369A1] focus:outline-none focus:ring-2 focus:ring-[#0369A1]/25"
+                  className="min-h-[44px] w-full rounded-lg border border-line bg-well px-3.5 py-2 text-sm text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="ingest-source-type" className="block text-xs font-semibold text-[#0C4A6E]">
+              <label htmlFor="ingest-source-type" className="block text-xs font-semibold text-fg">
                 ประเภทแหล่งข้อมูล
               </label>
               <select
                 id="ingest-source-type"
                 value={sourceType}
                 onChange={(e) => setSourceType(e.target.value as SourceType)}
-                className="mt-1 min-h-[44px] w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0C4A6E]"
+                className="mt-1 min-h-[44px] w-full cursor-pointer rounded-lg border border-line bg-well px-3 py-2 text-sm text-fg"
               >
                 <option value="facebook_page">Facebook Page สาธารณะ</option>
                 <option value="facebook_public_url">Facebook Public Group URL</option>
@@ -180,7 +180,7 @@ export function IngestJobView({
           </div>
 
           <div>
-            <label htmlFor="ingest-raw-text" className="block text-xs font-semibold text-[#0C4A6E]">
+            <label htmlFor="ingest-raw-text" className="block text-xs font-semibold text-fg">
               ข้อความประกาศงาน (หรือปล่อยว่างเพื่อให้ระบบลองอ่าน Metadata จากเว็บสาธารณะ)
             </label>
             <textarea
@@ -189,18 +189,18 @@ export function IngestJobView({
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder="วางข้อความประกาศงานที่นี่..."
-              className="mt-1 w-full rounded-lg border border-slate-300 p-3.5 text-sm leading-relaxed text-[#0C4A6E] focus:border-[#0369A1] focus:outline-none focus:ring-2 focus:ring-[#0369A1]/25"
+              className="mt-1 w-full rounded-lg border border-line bg-well p-3.5 text-sm leading-relaxed text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             />
           </div>
 
           {errorMsg && (
-            <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+            <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-xs font-semibold text-danger">
               {errorMsg}
             </div>
           )}
 
           {successMsg && (
-            <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
+            <div className="rounded-xl border border-success/30 bg-success/10 p-3 text-xs font-semibold text-success">
               {successMsg}
             </div>
           )}
@@ -209,7 +209,7 @@ export function IngestJobView({
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-2 border-[#0369A1] bg-white px-4 py-2 text-sm font-semibold text-[#0369A1] transition-colors hover:bg-[#F0F9FF] disabled:opacity-50"
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-2 border-accent bg-card px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-well disabled:opacity-50"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>1. วิเคราะห์ตัวอย่างด้วย AI (Preview)</span>
@@ -219,7 +219,7 @@ export function IngestJobView({
               type="button"
               disabled={isLoading || Boolean(preview?.duplicateCheck.isDuplicate)}
               onClick={handleSaveJob}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#16A34A] px-5 py-2 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-success px-5 py-2 text-sm font-semibold text-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FilePlus2 className="h-4 w-4" aria-hidden="true" />
               <span>2. บันทึกเข้าฐานข้อมูล & คำนวณเส้นทาง</span>
@@ -229,22 +229,22 @@ export function IngestJobView({
       </section>
 
       {/* Right Live AI Structured Output Preview */}
-      <aside className="rounded-2xl border border-[#BAE6FD] bg-white p-6 shadow-sm lg:col-span-5">
-        <h3 className="font-heading text-base font-bold text-[#0C4A6E]">
+      <aside className="rounded-2xl border border-line bg-card p-6 shadow-sm lg:col-span-5">
+        <h3 className="font-heading text-base font-bold text-fg">
           ผลลัพธ์ Structured Output จาก AI Job Parser
         </h3>
 
         {preview ? (
           <div className="mt-4 space-y-4 text-xs">
             {preview.platformWarning && (
-              <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-[#0C4A6E]">
+              <div className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-fg">
                 <strong>ข้อจำกัดแพลตฟอร์ม:</strong> {preview.platformWarning}
               </div>
             )}
 
             {/* Duplicate Check Result */}
             {preview.duplicateCheck.isDuplicate ? (
-              <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-red-900">
+              <div className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 p-3 text-danger">
                 <CopyCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
                   <strong>ตรวจพบประกาศงานซ้ำ! (ความคล้าย {Math.round(preview.duplicateCheck.similarity * 100)}%)</strong>
@@ -252,7 +252,7 @@ export function IngestJobView({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 font-semibold text-emerald-900">
+              <div className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 p-3 font-semibold text-success">
                 <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>ไม่ซ้ำกับประกาศที่มีอยู่ในระบบ</span>
               </div>
@@ -265,13 +265,13 @@ export function IngestJobView({
                 status={preview.parsed.verificationStatus}
                 scamRiskScore={preview.parsed.scamRiskScore}
               />
-              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
+              <span className="rounded bg-well px-2 py-0.5 text-[11px] text-fg-muted">
                 Engine: {preview.parsed.parserProvider}
               </span>
             </div>
 
             {preview.parsed.scamFlags.length > 0 && (
-              <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-red-900">
+              <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-danger">
                 <div className="flex items-center gap-1.5 font-bold">
                   <ShieldAlert className="h-4 w-4" aria-hidden="true" />
                   <span>สัญญาณเตือนความเสี่ยง ({preview.parsed.scamRiskScore}/100):</span>
@@ -285,20 +285,20 @@ export function IngestJobView({
             )}
 
             {/* Structured Fields Table */}
-            <dl className="divide-y divide-slate-100 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 p-3.5 tabular-nums">
+            <dl className="divide-y divide-line rounded-xl border border-line bg-well/60 p-3.5 tabular-nums">
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">ตำแหน่งงาน (Position):</dt>
-                <dd className="font-bold text-[#0C4A6E]">{preview.parsed.title}</dd>
+                <dt className="font-semibold text-fg-muted">ตำแหน่งงาน (Position):</dt>
+                <dd className="font-bold text-fg">{preview.parsed.title}</dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">บริษัท / ร้านค้า:</dt>
-                <dd className="font-medium text-[#0C4A6E]">
+                <dt className="font-semibold text-fg-muted">บริษัท / ร้านค้า:</dt>
+                <dd className="font-medium text-fg">
                   {preview.parsed.companyName ?? <EmptyFieldTag />}
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">ค่าตอบแทน (Wage):</dt>
-                <dd className="font-bold text-[#15803D]">
+                <dt className="font-semibold text-fg-muted">ค่าตอบแทน (Wage):</dt>
+                <dd className="font-bold text-success">
                   {preview.parsed.wageAmount !== null ? (
                     `฿${preview.parsed.wageAmount.toLocaleString()} / ${preview.parsed.wageUnit}`
                   ) : (
@@ -307,8 +307,8 @@ export function IngestJobView({
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">วันทำงาน (Work Days):</dt>
-                <dd className="font-medium text-[#0C4A6E]">
+                <dt className="font-semibold text-fg-muted">วันทำงาน (Work Days):</dt>
+                <dd className="font-medium text-fg">
                   {preview.parsed.workDays.length > 0 ? (
                     preview.parsed.workDays.join(', ')
                   ) : (
@@ -317,20 +317,20 @@ export function IngestJobView({
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">สถานที่ทำงาน (Location):</dt>
-                <dd className="font-medium text-[#0C4A6E]">
+                <dt className="font-semibold text-fg-muted">สถานที่ทำงาน (Location):</dt>
+                <dd className="font-medium text-fg">
                   {preview.parsed.locationText ?? <EmptyFieldTag />}
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">ประสบการณ์:</dt>
-                <dd className="font-medium text-[#0C4A6E]">
+                <dt className="font-semibold text-fg-muted">ประสบการณ์:</dt>
+                <dd className="font-medium text-fg">
                   {preview.parsed.experienceRequired ?? 'ไม่ระบุเฉพาะ'}
                 </dd>
               </div>
               <div className="flex justify-between py-1.5">
-                <dt className="font-semibold text-[#475569]">ช่องทางติดต่อ:</dt>
-                <dd className="text-right font-medium text-[#0C4A6E]">
+                <dt className="font-semibold text-fg-muted">ช่องทางติดต่อ:</dt>
+                <dd className="text-right font-medium text-fg">
                   {preview.parsed.contactChannels.length > 0 ? (
                     preview.parsed.contactChannels.join(', ')
                   ) : (
@@ -342,7 +342,7 @@ export function IngestJobView({
 
             {(preview.parsed.missingFields.length > 0 ||
               preview.parsed.ambiguousFields.length > 0) && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
+              <div className="rounded-xl border border-warn/30 bg-warn/10 p-3 text-warn">
                 <div className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                   <span>รายงานความไม่ครบถ้วน (Zero-Hallucination Audit):</span>
@@ -359,9 +359,9 @@ export function IngestJobView({
             )}
           </div>
         ) : (
-          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed border-[#BAE6FD] bg-[#F0F9FF]/50 p-8 text-center text-xs text-[#475569]">
-            <Link2 className="h-8 w-8 text-[#0369A1]" aria-hidden="true" />
-            <p className="mt-2 font-semibold text-[#0C4A6E]">
+          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed border-line bg-well/50 p-8 text-center text-xs text-fg-muted">
+            <Link2 className="h-8 w-8 text-accent" aria-hidden="true" />
+            <p className="mt-2 font-semibold text-fg">
               กดปุ่ม &ldquo;1. วิเคราะห์ตัวอย่างด้วย AI&rdquo; เพื่อตรวจสอบผลลัพธ์ก่อนบันทึก
             </p>
             <p className="mt-1">

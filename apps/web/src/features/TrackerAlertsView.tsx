@@ -72,16 +72,16 @@ export function TrackerAlertsView({
       {/* Left Column: Saved Jobs & Application Pipeline */}
       <div className="space-y-6 lg:col-span-7">
         {/* Saved Jobs */}
-        <section className="rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex items-center gap-2">
-            <Bookmark className="h-5 w-5 text-[#0369A1]" aria-hidden="true" />
-            <h2 className="font-heading text-base font-bold text-[#0C4A6E]">
+            <Bookmark className="h-5 w-5 text-accent" aria-hidden="true" />
+            <h2 className="font-heading text-base font-bold text-fg">
               งานที่บันทึกไว้ ({savedJobs.length})
             </h2>
           </div>
 
           {savedJobs.length === 0 ? (
-            <p className="mt-3 text-xs text-[#475569]">
+            <p className="mt-3 text-xs text-fg-muted">
               ยังไม่มีงานที่บันทึก สามารถกดปุ่ม &ldquo;บันทึกงาน&rdquo; ในหน้าค้นหางานเพื่อเก็บไว้เปรียบเทียบได้
             </p>
           ) : (
@@ -89,19 +89,19 @@ export function TrackerAlertsView({
               {savedJobs.map((item) => (
                 <div
                   key={item.job.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3.5"
                 >
                   <div>
                     <button
                       type="button"
                       onClick={() => onOpenJobInSearch(item.job.id)}
-                      className="cursor-pointer text-left font-heading text-sm font-bold text-[#0C4A6E] hover:text-[#0369A1] hover:underline"
+                      className="cursor-pointer text-left font-heading text-sm font-bold text-fg hover:text-accent hover:underline"
                     >
                       {item.job.title}
                     </button>
-                    <p className="text-xs text-[#475569]">
+                    <p className="text-xs text-fg-muted">
                       {item.job.companyName ?? 'ไม่ระบุบริษัท'} • รายได้สุทธิ{' '}
-                      <strong className="tabular-nums text-[#15803D]">
+                      <strong className="tabular-nums text-success">
                         {item.netIncomeDailyThb !== null
                           ? `฿${item.netIncomeDailyThb}/วัน`
                           : 'รอตรวจสอบ'}
@@ -116,7 +116,7 @@ export function TrackerAlertsView({
                       type="button"
                       onClick={() => onToggleSave(item.job.id)}
                       aria-label={`ลบ ${item.job.title} ออกจากรายการบันทึก`}
-                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-700"
+                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-line text-fg-muted hover:bg-danger/10 hover:text-danger"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -128,36 +128,36 @@ export function TrackerAlertsView({
         </section>
 
         {/* Application Status Pipeline */}
-        <section className="rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex items-center gap-2">
-            <ClipboardList className="h-5 w-5 text-[#0369A1]" aria-hidden="true" />
-            <h2 className="font-heading text-base font-bold text-[#0C4A6E]">
+            <ClipboardList className="h-5 w-5 text-accent" aria-hidden="true" />
+            <h2 className="font-heading text-base font-bold text-fg">
               ประวัติและสถานะการสมัครงาน ({applications.length})
             </h2>
           </div>
 
           {applications.length === 0 ? (
-            <p className="mt-3 text-xs text-[#475569]">ยังไม่มีประวัติการสมัครงาน</p>
+            <p className="mt-3 text-xs text-fg-muted">ยังไม่มีประวัติการสมัครงาน</p>
           ) : (
             <div className="mt-3 space-y-2.5">
               {applications.map((app) => (
                 <div
                   key={app.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3.5 text-xs"
                 >
                   <div className="space-y-0.5">
-                    <div className="font-heading text-sm font-bold text-[#0C4A6E]">
+                    <div className="font-heading text-sm font-bold text-fg">
                       {app.job_title}
                     </div>
-                    <div className="text-[#475569]">
+                    <div className="text-fg-muted">
                       {app.company_name ?? 'ไม่ระบุบริษัท'} • {app.location_text ?? 'กรุงเทพฯ'}
                     </div>
-                    {app.notes && <div className="text-[#0369A1]">บันทึก: {app.notes}</div>}
+                    {app.notes && <div className="text-accent">บันทึก: {app.notes}</div>}
                     <a
                       href={app.source_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-[#475569] hover:text-[#0369A1] hover:underline"
+                      className="inline-flex items-center gap-1 font-medium text-fg-muted hover:text-accent hover:underline"
                     >
                       <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       <span>ลิงก์ประกาศต้นฉบับ</span>
@@ -174,7 +174,7 @@ export function TrackerAlertsView({
                       onChange={(e) =>
                         void onUpdateApplication(app.job_id, e.target.value as ApplicationStatus)
                       }
-                      className="min-h-[38px] cursor-pointer rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-3 py-1.5 text-xs font-semibold text-[#0C4A6E]"
+                      className="min-h-[38px] cursor-pointer rounded-lg border border-line bg-well px-3 py-1.5 text-xs font-semibold text-fg"
                     >
                       <option value="interested">สนใจ</option>
                       <option value="applied">ส่งใบสมัครแล้ว</option>
@@ -193,18 +193,18 @@ export function TrackerAlertsView({
       {/* Right Column: Notification Center & Agent Alert Preferences */}
       <div className="space-y-6 lg:col-span-5">
         {/* Notification Center */}
-        <section className="rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bell className="h-5 w-5 text-[#0369A1]" aria-hidden="true" />
-              <h2 className="font-heading text-base font-bold text-[#0C4A6E]">
+              <Bell className="h-5 w-5 text-accent" aria-hidden="true" />
+              <h2 className="font-heading text-base font-bold text-fg">
                 แจ้งเตือนงานใหม่ที่ตรงเกณฑ์ ({notifications.length})
               </h2>
             </div>
             <button
               type="button"
               onClick={onMarkAllRead}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0369A1] hover:bg-[#F0F9FF]"
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-xs font-semibold text-accent hover:bg-well"
             >
               <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>อ่านทั้งหมดแล้ว</span>
@@ -218,39 +218,44 @@ export function TrackerAlertsView({
                 onClick={() => onOpenJobInSearch(n.jobId)}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && onOpenJobInSearch(n.jobId)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenJobInSearch(n.jobId);
+                  }
+                }}
                 className={`cursor-pointer rounded-xl border p-3 text-xs transition-colors ${
                   n.isRead
-                    ? 'border-slate-200 bg-white'
-                    : 'border-[#0369A1] bg-[#F0F9FF]'
+                    ? 'border-line bg-card'
+                    : 'border-accent bg-well'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-bold text-[#0C4A6E]">{n.title}</span>
+                  <span className="font-bold text-fg">{n.title}</span>
                   {!n.isRead && (
-                    <span className="shrink-0 rounded bg-[#16A34A] px-1.5 py-0.5 text-[10px] font-bold text-black">
+                    <span className="shrink-0 rounded bg-success px-1.5 py-0.5 text-[10px] font-bold text-ink">
                       ใหม่
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-[#475569]">{n.message}</p>
+                <p className="mt-1 text-fg-muted">{n.message}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* User Preference Alert Settings */}
-        <section className="rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-[#0369A1]" aria-hidden="true" />
-            <h2 className="font-heading text-base font-bold text-[#0C4A6E]">
+            <Sliders className="h-5 w-5 text-accent" aria-hidden="true" />
+            <h2 className="font-heading text-base font-bold text-fg">
               ตั้งค่าเงื่อนไขแจ้งเตือน AI Agent ส่วนตัว
             </h2>
           </div>
 
           <form onSubmit={handlePrefSubmit} className="mt-4 space-y-3 text-xs">
             <div>
-              <label htmlFor="pref-min-wage" className="block font-semibold text-[#0C4A6E]">
+              <label htmlFor="pref-min-wage" className="block font-semibold text-fg">
                 ค่าแรงขั้นต่ำที่ต้องการแจ้งเตือน (บาท/วัน)
               </label>
               <input
@@ -258,13 +263,13 @@ export function TrackerAlertsView({
                 type="number"
                 value={minWage}
                 onChange={(e) => setMinWage(Number(e.target.value))}
-                className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums"
+                className="mt-1 min-h-[40px] w-full rounded-lg border border-line bg-well px-3 py-1.5 text-sm tabular-nums text-fg"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="pref-max-dist" className="block font-semibold text-[#0C4A6E]">
+                <label htmlFor="pref-max-dist" className="block font-semibold text-fg">
                   ระยะทางไม่เกิน (กม.)
                 </label>
                 <input
@@ -272,12 +277,12 @@ export function TrackerAlertsView({
                   type="number"
                   value={maxDist}
                   onChange={(e) => setMaxDist(Number(e.target.value))}
-                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums"
+                  className="mt-1 min-h-[40px] w-full rounded-lg border border-line bg-well px-3 py-1.5 text-sm tabular-nums text-fg"
                 />
               </div>
 
               <div>
-                <label htmlFor="pref-max-time" className="block font-semibold text-[#0C4A6E]">
+                <label htmlFor="pref-max-time" className="block font-semibold text-fg">
                   เดินทางไม่เกิน (นาที)
                 </label>
                 <input
@@ -285,30 +290,30 @@ export function TrackerAlertsView({
                   type="number"
                   value={maxTime}
                   onChange={(e) => setMaxTime(Number(e.target.value))}
-                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums"
+                  className="mt-1 min-h-[40px] w-full rounded-lg border border-line bg-well px-3 py-1.5 text-sm tabular-nums text-fg"
                 />
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 pt-1 font-semibold text-[#0C4A6E]">
+            <label className="flex cursor-pointer items-center gap-2 pt-1 font-semibold text-fg">
               <input
                 type="checkbox"
                 checked={autoAlert}
                 onChange={(e) => setAutoAlert(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-[#0369A1]"
+                className="h-4 w-4 rounded border-line text-accent"
               />
               <span>เปิดรับการแจ้งเตือนอัตโนมัติเมื่อมีประกาศงานใหม่ตรงเกณฑ์</span>
             </label>
 
             {prefSavedToast && (
-              <p className="rounded-lg bg-emerald-50 p-2 font-semibold text-emerald-900">
+              <p className="rounded-lg bg-success/10 p-2 font-semibold text-success">
                 บันทึกเงื่อนไข Personal AI Job Agent เรียบร้อยแล้ว
               </p>
             )}
 
             <button
               type="submit"
-              className="min-h-[42px] w-full cursor-pointer rounded-lg bg-[#0369A1] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+              className="min-h-[42px] w-full cursor-pointer rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-ink transition-opacity hover:opacity-90"
             >
               บันทึกเงื่อนไขการแจ้งเตือน
             </button>

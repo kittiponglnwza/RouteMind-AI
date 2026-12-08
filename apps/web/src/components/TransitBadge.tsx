@@ -25,44 +25,44 @@ export function TransitBadge({
   > = {
     bts: {
       text: 'BTS',
-      bg: 'bg-teal-50',
-      fg: 'text-teal-900',
-      border: 'border-teal-300',
+      bg: 'bg-success/15',
+      fg: 'text-success',
+      border: 'border-success/35',
       Icon: TrainFront,
     },
     mrt: {
       text: 'MRT',
-      bg: 'bg-blue-50',
-      fg: 'text-blue-900',
-      border: 'border-blue-300',
+      bg: 'bg-accent/15',
+      fg: 'text-accent',
+      border: 'border-accent/35',
       Icon: TramFront,
     },
     bus: {
       text: 'รถเมล์',
-      bg: 'bg-amber-50',
-      fg: 'text-amber-900',
-      border: 'border-amber-300',
+      bg: 'bg-warn/15',
+      fg: 'text-warn',
+      border: 'border-warn/35',
       Icon: Bus,
     },
     grab: {
       text: 'Grab',
-      bg: 'bg-emerald-50',
-      fg: 'text-emerald-900',
-      border: 'border-emerald-300',
+      bg: 'bg-success/15',
+      fg: 'text-success',
+      border: 'border-success/35',
       Icon: Car,
     },
     walk: {
       text: 'เดินเท้า',
-      bg: 'bg-slate-100',
-      fg: 'text-slate-800',
-      border: 'border-slate-300',
+      bg: 'bg-well',
+      fg: 'text-fg-muted',
+      border: 'border-line',
       Icon: Footprints,
     },
     mixed: {
       text: 'หลายต่อ',
-      bg: 'bg-sky-50',
-      fg: 'text-sky-900',
-      border: 'border-sky-300',
+      bg: 'bg-accent/15',
+      fg: 'text-accent',
+      border: 'border-accent/35',
       Icon: TrainFront,
     },
   };
@@ -82,11 +82,11 @@ export function TransitBadge({
 
 export function EmploymentBadge({ type }: { type: EmploymentType }) {
   const map: Record<EmploymentType, { label: string; cls: string }> = {
-    part_time: { label: 'พาร์ตไทม์', cls: 'bg-sky-100 text-[#0C4A6E] border-[#BAE6FD]' },
-    full_time: { label: 'งานประจำ', cls: 'bg-indigo-50 text-indigo-900 border-indigo-200' },
-    online: { label: 'ออนไลน์ / WFH', cls: 'bg-emerald-50 text-emerald-900 border-emerald-200' },
-    freelance: { label: 'ฟรีแลนซ์', cls: 'bg-purple-50 text-purple-900 border-purple-200' },
-    unknown: { label: 'ไม่ระบุประเภท', cls: 'bg-slate-100 text-slate-700 border-slate-300' },
+    part_time: { label: 'พาร์ตไทม์', cls: 'bg-accent/15 text-accent border-accent/30' },
+    full_time: { label: 'งานประจำ', cls: 'bg-[#9B8FE0]/15 text-[#C1B8F0] border-[#9B8FE0]/30' },
+    online: { label: 'ออนไลน์ / WFH', cls: 'bg-success/15 text-success border-success/30' },
+    freelance: { label: 'ฟรีแลนซ์', cls: 'bg-purple-400/15 text-purple-300 border-purple-400/30' },
+    unknown: { label: 'ไม่ระบุประเภท', cls: 'bg-well text-fg-muted border-line' },
   };
   const item = map[type] ?? map.unknown;
   return (
@@ -105,7 +105,7 @@ export function VerificationBadge({
 }) {
   if (scamRiskScore >= 60 || status === 'unverified') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-800">
+      <span className="inline-flex items-center gap-1 rounded-md border border-danger/35 bg-danger/15 px-2 py-0.5 text-xs font-semibold text-danger">
         <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>เสี่ยงมิจฉาชีพ ({scamRiskScore}%)</span>
       </span>
@@ -113,14 +113,14 @@ export function VerificationBadge({
   }
   if (status === 'needs_review') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">
+      <span className="inline-flex items-center gap-1 rounded-md border border-warn/35 bg-warn/15 px-2 py-0.5 text-xs font-semibold text-warn">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>ข้อมูลไม่ครบ / รอตรวจสอบ</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-900">
+    <span className="inline-flex items-center gap-1 rounded-md border border-success/35 bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">
       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>ข้อมูลครบถ้วน</span>
     </span>
@@ -131,10 +131,10 @@ export function ScorePill({ score }: { score: number }) {
   const rounded = Math.round(score);
   const cls =
     rounded >= 75
-      ? 'bg-[#16A34A] text-black border-emerald-700'
+      ? 'bg-success/15 text-success border-success/40'
       : rounded >= 55
-      ? 'bg-[#0369A1] text-white border-[#0C4A6E]'
-      : 'bg-slate-200 text-slate-800 border-slate-400';
+      ? 'bg-accent/15 text-accent border-accent/40'
+      : 'bg-well text-fg-muted border-line';
 
   return (
     <div
@@ -149,7 +149,7 @@ export function ScorePill({ score }: { score: number }) {
 
 export function EmptyFieldTag({ text = 'ไม่ระบุ / รอตรวจสอบ' }: { text?: string }) {
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800">
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
       <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{text}</span>
     </span>

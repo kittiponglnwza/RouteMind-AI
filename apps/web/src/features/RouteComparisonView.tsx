@@ -32,7 +32,10 @@ export function RouteComparisonView({
   onPickOriginOnMap: (lat: number, lng: number) => void;
 }) {
   const activeEval =
-    evaluations.find((e) => e.job.id === selectedJobId) ?? evaluations[0] ?? null;
+    evaluations.find((e) => e.job.id === selectedJobId) ??
+    evaluations.find((e) => e.job.employmentType !== 'online' && Boolean(e.job.location)) ??
+    evaluations[0] ??
+    null;
   const plan = activeEval?.routePlan ?? null;
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
 
@@ -45,16 +48,16 @@ export function RouteComparisonView({
   return (
     <div className="space-y-5">
       {/* Job Selector Header */}
-      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#BAE6FD] bg-white p-4 shadow-sm sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-card p-4 shadow-sm sm:flex-row sm:items-center">
         <div>
-          <span className="text-xs font-semibold uppercase text-[#475569]">
+          <span className="text-xs font-semibold uppercase text-fg-muted">
             เปรียบเทียบเส้นทางและค่าเดินทางไปสถานที่ทำงาน (5 รูปแบบ)
           </span>
-          <h2 className="font-heading text-lg font-bold text-[#0C4A6E]">
+          <h2 className="font-heading text-lg font-bold text-fg">
             {activeEval ? activeEval.job.title : 'เลือกตำแหน่งงานเพื่อดูเส้นทาง'}
           </h2>
           {activeEval && (
-            <p className="text-xs text-[#475569]">
+            <p className="text-xs text-fg-muted">
               จาก <strong>{origin.label}</strong> →{' '}
               <strong>{activeEval.job.locationText ?? 'สถานที่ทำงาน'}</strong>
               {plan && ` (ระยะเส้นตรง ${plan.straightDistanceKm} กม.)`}
@@ -63,7 +66,7 @@ export function RouteComparisonView({
         </div>
 
         <div className="min-w-[260px]">
-          <label htmlFor="route-job-picker" className="block text-xs font-semibold text-[#475569]">
+          <label htmlFor="route-job-picker" className="block text-xs font-semibold text-fg-muted">
             เลือกงานที่ต้องการเปรียบเทียบเส้นทาง
           </label>
           <select
@@ -73,7 +76,7 @@ export function RouteComparisonView({
               onSelectJob(e.target.value);
               setSelectedOptionId(null);
             }}
-            className="mt-1 min-h-[42px] w-full cursor-pointer rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-3 py-2 text-sm font-semibold text-[#0C4A6E]"
+            className="mt-1 min-h-[42px] w-full cursor-pointer rounded-lg border border-line bg-well px-3 py-2 text-sm font-semibold text-fg"
           >
             {evaluations.map((ev) => (
               <option key={ev.job.id} value={ev.job.id}>
@@ -99,13 +102,13 @@ export function RouteComparisonView({
 
       {/* 5-Mode Side-by-Side Comparison Cards & Table (README §3.5 & §7.4) */}
       {activeEval && plan && (
-        <section className="space-y-4 rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <section className="space-y-4 rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-heading text-base font-bold text-[#0C4A6E]">
+              <h3 className="font-heading text-base font-bold text-fg">
                 ตารางเปรียบเทียบวิธีเดินทางและรายได้สุทธิคงเหลือ
               </h3>
-              <p className="text-xs text-[#475569]">
+              <p className="text-xs text-fg-muted">
                 แหล่งข้อมูลเส้นทาง:{' '}
                 <strong>
                   {plan.providerSource === 'google_routes_api'
@@ -120,7 +123,7 @@ export function RouteComparisonView({
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse text-left text-sm tabular-nums">
               <thead>
-                <tr className="border-b border-[#BAE6FD] bg-[#F0F9FF] text-xs font-bold text-[#0C4A6E]">
+                <tr className="border-b border-line bg-well text-xs font-bold text-fg">
                   <th className="px-3 py-2.5">รูปแบบเดินทาง</th>
                   <th className="px-3 py-2.5">ต้นทาง → ปลายทาง</th>
                   <th className="px-3 py-2.5">เวลา (ขาเดียว)</th>
@@ -131,7 +134,7 @@ export function RouteComparisonView({
                   <th className="px-3 py-2.5">การดำเนินการ</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-line">
                 {plan.options.map((opt) => {
                   const isRec = opt.id === plan.recommendedOptionId;
                   const isChosen = activeOption?.id === opt.id;
@@ -157,46 +160,46 @@ export function RouteComparisonView({
                         }
                       }}
                       className={`cursor-pointer transition-colors ${
-                        isChosen ? 'bg-sky-50' : 'hover:bg-slate-50'
+                        isChosen ? 'bg-accent/10' : 'hover:bg-well'
                       }`}
                     >
                       <td className="px-3 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <TransitBadge mode={opt.mode} />
                           {isRec && (
-                            <span className="inline-flex items-center gap-1 rounded bg-[#16A34A] px-1.5 py-0.5 text-[10px] font-bold text-black">
+                            <span className="inline-flex items-center gap-1 rounded bg-success px-1.5 py-0.5 text-[10px] font-bold text-ink">
                               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                               แนะนำ
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-xs text-[#0C4A6E]">
+                      <td className="px-3 py-3 text-xs text-fg">
                         <div className="font-semibold">{opt.summaryLabel}</div>
-                        <div className="text-[#475569]">
+                        <div className="text-fg-muted">
                           {opt.distanceKm} กม.{' '}
                           {opt.stationOrStopCount > 0 && `• ${opt.stationOrStopCount} สถานี/ป้าย`}
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-semibold text-[#0C4A6E]">
+                      <td className="px-3 py-3 font-semibold text-fg">
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5 text-[#0369A1]" aria-hidden="true" />
+                          <Clock className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
                           {opt.durationOneWayMin} นาที
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-xs text-[#475569]">
+                      <td className="px-3 py-3 text-xs text-fg-muted">
                         <span className="inline-flex items-center gap-1">
                           <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
                           {opt.transfersCount} ครั้ง
                         </span>
                       </td>
                       <td className="px-3 py-3">
-                        <div className="font-bold text-amber-800">฿{opt.fareRoundTripThb}</div>
-                        <div className="text-[11px] text-[#475569]">
+                        <div className="font-bold text-warn">฿{opt.fareRoundTripThb}</div>
+                        <div className="text-[11px] text-fg-muted">
                           (ขาละ ฿{opt.fareOneWayThb})
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-heading font-bold text-[#15803D]">
+                      <td className="px-3 py-3 font-heading font-bold text-success">
                         {netForOpt !== null ? (
                           <span className="inline-flex items-center gap-1">
                             <Wallet className="h-3.5 w-3.5" aria-hidden="true" />฿
@@ -206,7 +209,7 @@ export function RouteComparisonView({
                           <EmptyFieldTag />
                         )}
                       </td>
-                      <td className="px-3 py-3 font-semibold text-[#0369A1]">
+                      <td className="px-3 py-3 font-semibold text-accent">
                         {hourlyForOpt !== null ? `฿${hourlyForOpt}/ชม.` : '-'}
                       </td>
                       <td className="px-3 py-3">
@@ -214,7 +217,7 @@ export function RouteComparisonView({
                           <button
                             type="button"
                             onClick={() => setSelectedOptionId(opt.id)}
-                            className="min-h-[36px] cursor-pointer rounded-lg border border-[#0369A1] px-2.5 py-1 text-xs font-semibold text-[#0369A1] hover:bg-[#F0F9FF]"
+                            className="min-h-[36px] cursor-pointer rounded-lg border border-accent px-2.5 py-1 text-xs font-semibold text-accent hover:bg-well"
                           >
                             ดูขั้นตอน
                           </button>
@@ -222,7 +225,7 @@ export function RouteComparisonView({
                             <a
                               href={opt.deepLinkUrl}
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-success px-2.5 py-1.5 text-xs font-semibold text-ink hover:opacity-90"
                             >
                               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>เปิดแอป Grab</span>
@@ -239,40 +242,40 @@ export function RouteComparisonView({
 
           {/* Step-by-Step Timeline for Selected Option */}
           {activeOption && (
-            <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-4">
+            <div className="rounded-xl border border-line bg-well p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="flex items-center gap-2 font-heading text-sm font-bold text-[#0C4A6E]">
-                  <Navigation className="h-4 w-4 text-[#0369A1]" aria-hidden="true" />
+                <h4 className="flex items-center gap-2 font-heading text-sm font-bold text-fg">
+                  <Navigation className="h-4 w-4 text-accent" aria-hidden="true" />
                   <span>ขั้นตอนการเดินทาง: {activeOption.summaryLabel}</span>
                 </h4>
-                <span className="text-xs font-semibold tabular-nums text-[#0369A1]">
+                <span className="text-xs font-semibold tabular-nums text-accent">
                   รวมขาเดียว {activeOption.durationOneWayMin} นาที • ไป-กลับ ฿
                   {activeOption.fareRoundTripThb}
                 </span>
               </div>
 
-              <ol className="mt-3 space-y-2 text-xs text-[#0C4A6E]">
+              <ol className="mt-3 space-y-2 text-xs text-fg">
                 {activeOption.steps.map((st, idx) => (
                   <li
                     key={idx}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 shadow-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card px-3 py-2 shadow-sm"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0369A1] text-[11px] font-bold text-white">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-ink">
                         {idx + 1}
                       </span>
                       <TransitBadge mode={st.mode} />
                       <span className="font-medium">{st.instruction}</span>
                     </div>
-                    <span className="tabular-nums text-[#475569]">
+                    <span className="tabular-nums text-fg-muted">
                       {st.durationMin} นาที • {st.distanceKm} กม. • ฿{st.fareThb}
                     </span>
                   </li>
                 ))}
               </ol>
 
-              <p className="mt-3 flex items-start gap-1.5 text-[11px] text-[#475569]">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0369A1]" aria-hidden="true" />
+              <p className="mt-3 flex items-start gap-1.5 text-[11px] text-fg-muted">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
                 <span>หมายเหตุ: {activeOption.disclaimerText}</span>
               </p>
             </div>

@@ -18,28 +18,23 @@ Token files are master-level only; `--page` overrides do not emit tokens.
 
 ## Global Rules
 
-### Color Palette
+### Color Palette (Luxury Dark Developer Theme — User Override)
 
-| Role | Hex | CSS Variable |
-|------|-----|--------------|
-| Primary | `#0369A1` | `--color-primary` |
-| On Primary | `#FFFFFF` | `--color-on-primary` |
-| Secondary | `#0EA5E9` | `--color-secondary` |
-| On Secondary | `#0F172A` | `--color-on-secondary` |
-| Accent/CTA | `#16A34A` | `--color-accent` |
-| On Accent/CTA | `#000000` | `--color-on-accent` |
-| Background | `#F0F9FF` | `--color-background` |
-| Foreground | `#0C4A6E` | `--color-foreground` |
-| Card | `#FFFFFF` | `--color-card` |
-| Card Foreground | `#0C4A6E` | `--color-card-foreground` |
-| Muted | `#E7EFF5` | `--color-muted` |
-| Muted Foreground | `#475569` | `--color-muted-foreground` |
-| Border | `#BAE6FD` | `--color-border` |
-| Destructive | `#DC2626` | `--color-destructive` |
-| On Destructive | `#FFFFFF` | `--color-on-destructive` |
-| Ring | `#0369A1` | `--color-ring` |
+| Role | Name | Hex | CSS Variable |
+|------|------|-----|--------------|
+| Background | Deep Charcoal | `#090D14` | `--color-background` |
+| Sidebar | Dark Navy | `#0D1420` | `--color-sidebar` |
+| Card | Slate Dark | `#111A28` | `--color-card` |
+| Border / Divider | Muted Slate | `#253044` | `--color-border` |
+| Primary Text | Soft White | `#E5EAF2` | `--color-foreground` |
+| Muted Text | Cool Gray | `#8996A9` | `--color-muted-foreground` |
+| Accent | Muted Blue | `#8DAFE0` | `--color-primary` |
+| Success / CTA | Sage Green | `#83BCA2` | `--color-accent` |
+| On Accent/Success | Deep Ink | `#090D14` | `--color-on-primary` |
+| Warning | Muted Amber | `#D8B47A` | `--color-warning` |
+| Destructive | Muted Rose | `#E39A9A` | `--color-destructive` |
 
-**Color Notes:** Professional blue + success green [Accent adjusted from #22C55E]
+**Color Notes:** Luxury Dark Developer theme (`#090D14` / `#0D1420` / `#111A28`) with calm low-glare Muted Blue (`#8DAFE0`) and Sage Green (`#83BCA2`) accents, verified for WCAG AA contrast (`#E5EAF2` on `#111A28` = 14.3:1, `#8996A9` on `#111A28` = 5.4:1, `#8DAFE0` on `#111A28` = 7.7:1, `#83BCA2` on `#111A28` = 8.1:1, `#090D14` on `#8DAFE0` = 8.4:1).
 
 ### Typography
 

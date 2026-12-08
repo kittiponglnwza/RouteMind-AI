@@ -2,35 +2,75 @@
 @tailwind components;
 @tailwind utilities;
 
-/* RouteMind AI Design Tokens — Generated via ui-ux-pro-max-skill (MASTER.md & tokens.css) */
+/* RouteMind AI — Luxury Dark Developer Palette (user override, see design-system/routemind-ai/MASTER.md) */
 :root {
-  --color-primary: #0369A1;
-  --color-on-primary: #FFFFFF;
-  --color-secondary: #0EA5E9;
-  --color-on-secondary: #0F172A;
-  --color-accent: #16A34A;
-  --color-on-accent: #000000;
-  --color-background: #F0F9FF;
-  --color-foreground: #0C4A6E;
-  --color-card: #FFFFFF;
-  --color-card-foreground: #0C4A6E;
-  --color-muted: #E7EFF5;
-  --color-muted-foreground: #475569;
-  --color-border: #BAE6FD;
-  --color-destructive: #DC2626;
-  --color-on-destructive: #FFFFFF;
-  --color-ring: #0369A1;
+  color-scheme: dark;
+  --color-background: #090D14;
+  --color-sidebar: #0D1420;
+  --color-card: #111A28;
+  --color-well: #0B121D;
+  --color-border: #253044;
+  --color-foreground: #E5EAF2;
+  --color-muted-foreground: #8996A9;
+  --color-accent: #8DAFE0;
+  --color-success: #83BCA2;
+  --color-warn: #D8B47A;
+  --color-danger: #E39A9A;
+  --color-ring: #8DAFE0;
   --font-heading: "Fira Code", "IBM Plex Sans Thai", monospace;
   --font-body: "Fira Sans", "IBM Plex Sans Thai", sans-serif;
 }
 
+html,
+body {
+  background-color: var(--color-background);
+}
+
 body {
   font-family: var(--font-body);
-  background-color: var(--color-background);
   color: var(--color-foreground);
   font-size: 16px;
   line-height: 1.5;
   overflow-x: hidden;
+  accent-color: var(--color-accent);
+}
+
+::selection {
+  background: rgba(141, 175, 224, 0.35);
+  color: #e5eaf2;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #5d6a7e;
+}
+
+select option {
+  background-color: #111a28;
+  color: #e5eaf2;
+}
+
+/* Subtle dark scrollbars */
+* {
+  scrollbar-color: #253044 transparent;
+  scrollbar-width: thin;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #253044;
+  border-radius: 9999px;
+  border: 2px solid #090d14;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .tabular-nums {
@@ -48,7 +88,39 @@ body {
   }
 }
 
+/* Leaflet dark integration (key-free: invert OSM raster tiles) */
 .leaflet-container {
   font-family: var(--font-body);
+  background: #0b121d;
   z-index: 10;
+}
+.map-tiles-dark {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) saturate(55%);
+}
+.leaflet-bar a,
+.leaflet-bar a:hover {
+  background-color: #111a28;
+  color: #e5eaf2;
+  border-bottom-color: #253044;
+}
+.leaflet-bar {
+  border: 1px solid #253044 !important;
+}
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip,
+.leaflet-tooltip {
+  background: #111a28;
+  color: #e5eaf2;
+  border: 1px solid #253044;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.leaflet-tooltip-top::before {
+  border-top-color: #253044;
+}
+.leaflet-control-attribution {
+  background: rgba(13, 20, 32, 0.85) !important;
+  color: #8996a9 !important;
+}
+.leaflet-control-attribution a {
+  color: #8dafe0 !important;
 }

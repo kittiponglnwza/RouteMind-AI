@@ -75,24 +75,24 @@ export function LocationConsentBar({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-white px-4 py-3 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card px-4 py-3 shadow-sm">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F0F9FF] text-[#0369A1]">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-well text-accent">
             <MapPin className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-[#475569]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                 จุดเริ่มต้นเดินทางของคุณ
               </span>
               {user?.gpsConsentGranted && (
-                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                <span className="inline-flex items-center gap-1 rounded bg-success/10 px-1.5 py-0.5 text-[11px] font-medium text-success">
                   <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                   ได้รับความยินยอม PDPA
                 </span>
               )}
             </div>
-            <p className="text-sm font-semibold text-[#0C4A6E]">{currentLabel}</p>
+            <p className="text-sm font-semibold text-fg">{currentLabel}</p>
           </div>
         </div>
 
@@ -105,7 +105,7 @@ export function LocationConsentBar({
             disabled={isUpdating}
             value={user?.homeLocation?.nearestStationCode ?? ''}
             onChange={handleStationChange}
-            className="min-h-[44px] cursor-pointer rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-3 py-2 text-sm font-medium text-[#0C4A6E] transition-colors duration-200 focus:border-[#0369A1] focus:outline-none focus:ring-2 focus:ring-[#0369A1]/30"
+            className="min-h-[44px] cursor-pointer rounded-lg border border-line bg-well px-3 py-2 text-sm font-medium text-fg transition-colors duration-200 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           >
             <option value="" disabled>
               เปลี่ยนจุดเริ่มต้น (45+ สถานี BTS/MRT)...
@@ -124,7 +124,7 @@ export function LocationConsentBar({
               setGpsError(null);
               setShowConsentModal(true);
             }}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-2 border-[#0369A1] bg-white px-3.5 py-2 text-sm font-semibold text-[#0369A1] transition-colors duration-200 hover:bg-[#F0F9FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0369A1]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-2 border-accent bg-card px-3.5 py-2 text-sm font-semibold text-accent transition-colors duration-200 hover:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <LocateFixed className="h-4 w-4" aria-hidden="true" />
             <span>ใช้ GPS ปัจจุบัน</span>
@@ -134,16 +134,16 @@ export function LocationConsentBar({
 
       {showConsentModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="pdpa-modal-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#BAE6FD] bg-white p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-2xl border border-line bg-card p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-[#0369A1]">
+              <div className="flex items-center gap-2.5 text-accent">
                 <ShieldCheck className="h-6 w-6 shrink-0" aria-hidden="true" />
-                <h2 id="pdpa-modal-title" className="font-heading text-lg font-bold text-[#0C4A6E]">
+                <h2 id="pdpa-modal-title" className="font-heading text-lg font-bold text-fg">
                   ขอความยินยอมใช้ตำแหน่งที่ตั้ง (PDPA)
                 </h2>
               </div>
@@ -151,19 +151,19 @@ export function LocationConsentBar({
                 type="button"
                 onClick={() => setShowConsentModal(false)}
                 aria-label="ปิดหน้าต่างขอความยินยอม"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-well"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
-            <p className="mt-3 text-sm leading-relaxed text-[#475569]">
+            <p className="mt-3 text-sm leading-relaxed text-fg-muted">
               RouteMind AI ขอใช้พิกัดปัจจุบันของคุณเพื่อคำนวณระยะทาง เวลาเดินทาง และค่าโดยสารไปยังสถานที่ทำงานเท่านั้น
               โดยไม่เปิดเผยพิกัดละเอียดแก่บุคคลภายนอก และคุณสามารถเปลี่ยนกลับเป็นปักหมุดสถานีเองได้ตลอดเวลา
             </p>
 
             {gpsError && (
-              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
+              <div className="mt-3 rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs font-medium text-danger">
                 {gpsError}
               </div>
             )}
@@ -172,14 +172,14 @@ export function LocationConsentBar({
               <button
                 type="button"
                 onClick={() => setShowConsentModal(false)}
-                className="min-h-[44px] cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+                className="min-h-[44px] cursor-pointer rounded-lg border border-line px-4 py-2 text-sm font-semibold text-fg-muted transition-colors hover:bg-well"
               >
                 ยกเลิก (เลือกสถานีเอง)
               </button>
               <button
                 type="button"
                 onClick={handleConfirmGps}
-                className="min-h-[44px] cursor-pointer rounded-lg bg-[#16A34A] px-4 py-2 text-sm font-semibold text-black transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A]"
+                className="min-h-[44px] cursor-pointer rounded-lg bg-success px-4 py-2 text-sm font-semibold text-ink transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success"
               >
                 ยินยอมและอ่านพิกัด GPS
               </button>

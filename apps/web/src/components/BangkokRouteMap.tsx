@@ -42,6 +42,7 @@ export function BangkokRouteMap({
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
+      className: 'map-tiles-dark',
     }).addTo(map);
 
     const group = L.layerGroup().addTo(map);
@@ -79,7 +80,7 @@ export function BangkokRouteMap({
 
     const originIcon = L.divIcon({
       className: 'custom-origin-pin',
-      html: `<div style="background:#0C4A6E;color:#fff;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.32);border-radius:9999px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;">คุณ</div>`,
+      html: `<div style="background:#E5EAF2;color:#090D14;border:3px solid #8DAFE0;box-shadow:0 2px 10px rgba(0,0,0,0.6);border-radius:9999px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;">คุณ</div>`,
       iconSize: [32, 32],
       iconAnchor: [16, 16],
     });
@@ -104,21 +105,29 @@ export function BangkokRouteMap({
       const lat = nearOrigin ? loc.latitude + 0.0014 * ((idx % 3) + 1) : loc.latitude;
       const lng = nearOrigin ? loc.longitude + 0.0014 : loc.longitude;
 
-      const bg =
-        item.job.scamRiskScore >= 60
-          ? '#DC2626'
-          : isSelected
-          ? '#16A34A'
-          : item.matchPassed
-          ? '#0369A1'
-          : '#475569';
+      let bg = '#253044';
+      let fg = '#E5EAF2';
+      let border = '#8996A9';
+      if (item.job.scamRiskScore >= 60) {
+        bg = '#E39A9A';
+        fg = '#090D14';
+        border = '#E5EAF2';
+      } else if (isSelected) {
+        bg = '#83BCA2';
+        fg = '#090D14';
+        border = '#E5EAF2';
+      } else if (item.matchPassed) {
+        bg = '#8DAFE0';
+        fg = '#090D14';
+        border = '#E5EAF2';
+      }
 
       const size = isSelected ? 34 : 26;
       const scoreText = Math.round(item.totalWeightedScore);
 
       const jobIcon = L.divIcon({
         className: 'custom-job-pin',
-        html: `<div style="background:${bg};color:${isSelected ? '#000' : '#fff'};border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.28);border-radius:8px;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;">${scoreText}</div>`,
+        html: `<div style="background:${bg};color:${fg};border:2px solid ${border};box-shadow:0 2px 8px rgba(0,0,0,0.55);border-radius:8px;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;">${scoreText}</div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
@@ -149,10 +158,10 @@ export function BangkokRouteMap({
           [dest.latitude, dest.longitude],
         ],
         {
-          color: '#0369A1',
+          color: '#8DAFE0',
           weight: 4,
           dashArray: '8 6',
-          opacity: 0.9,
+          opacity: 0.95,
         }
       ).addTo(group);
 
@@ -170,13 +179,13 @@ export function BangkokRouteMap({
   const activeDest = evaluations.find((e) => e.job.id === selectedJobId)?.job.location;
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-[#BAE6FD] bg-white shadow-sm">
+    <div className="relative overflow-hidden rounded-xl border border-line bg-card shadow-sm">
       {gmapsApiKey && (
-        <div className="flex items-center justify-end gap-2 border-b border-[#BAE6FD] bg-[#F0F9FF] px-3 py-1.5 text-xs">
+        <div className="flex items-center justify-end gap-2 border-b border-line bg-well px-3 py-1.5 text-xs">
           <button
             type="button"
             onClick={() => setUseGoogleEmbed((v) => !v)}
-            className="cursor-pointer rounded border border-[#0369A1] bg-white px-2.5 py-1 font-semibold text-[#0369A1]"
+            className="cursor-pointer rounded border border-accent bg-card px-2.5 py-1 font-semibold text-accent"
           >
             {useGoogleEmbed ? 'สลับเป็นแผนที่หมุดรวม (OSM)' : 'สลับเป็น Google Maps Embed'}
           </button>
@@ -198,19 +207,19 @@ export function BangkokRouteMap({
         <div ref={containerRef} className="h-[380px] w-full lg:h-[440px]" />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2 text-xs text-[#475569]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-well px-3.5 py-2 text-xs text-fg-muted">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="inline-block h-3 w-3 rounded-full bg-[#0C4A6E]" /> จุดเริ่มต้นคุณ
+            <span className="inline-block h-3 w-3 rounded-full border border-accent bg-fg" /> จุดเริ่มต้นคุณ
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="inline-block h-3 w-3 rounded bg-[#16A34A]" /> งานที่เลือกอยู่
+            <span className="inline-block h-3 w-3 rounded bg-success" /> งานที่เลือกอยู่
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="inline-block h-3 w-3 rounded bg-[#0369A1]" /> ผ่านเกณฑ์
+            <span className="inline-block h-3 w-3 rounded bg-accent" /> ผ่านเกณฑ์
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="inline-block h-3 w-3 rounded bg-[#DC2626]" /> เสี่ยงสูง
+            <span className="inline-block h-3 w-3 rounded bg-danger" /> เสี่ยงสูง
           </span>
         </div>
         <span>คลิกบนแผนที่เพื่อปักหมุดจุดเริ่มต้นใหม่ หรือคลิกตัวเลขคะแนนเพื่อดูเส้นทาง</span>

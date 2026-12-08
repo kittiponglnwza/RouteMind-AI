@@ -1,31 +1,21 @@
-/* Design Tokens - Auto-generated */
-/* Do not edit directly - modify tokens.json instead */
-
-/* === PRIMITIVES === */
+/* Design Tokens — Luxury Dark Developer Palette (User Override) */
 :root {
-
-}
-
-/* === SEMANTIC === */
-:root {
-  --color-primary: #0369A1;
-  --color-on-primary: #FFFFFF;
-  --color-secondary: #0EA5E9;
-  --color-on-secondary: #0F172A;
-  --color-accent: #16A34A;
-  --color-on-accent: #000000;
-  --color-background: #F0F9FF;
-  --color-foreground: #0C4A6E;
-  --color-card: #FFFFFF;
-  --color-card-foreground: #0C4A6E;
-  --color-muted: #E7EFF5;
-  --color-muted-foreground: #475569;
-  --color-border: #BAE6FD;
-  --color-destructive: #DC2626;
-  --color-on-destructive: #FFFFFF;
-  --color-ring: #0369A1;
-  --font-heading: "Fira Code", monospace;
-  --font-body: "Fira Sans", sans-serif;
+  --color-background: #090D14;
+  --color-sidebar: #0D1420;
+  --color-card: #111A28;
+  --color-well: #0B121D;
+  --color-border: #253044;
+  --color-foreground: #E5EAF2;
+  --color-muted-foreground: #8996A9;
+  --color-primary: #8DAFE0;
+  --color-on-primary: #090D14;
+  --color-accent: #83BCA2;
+  --color-on-accent: #090D14;
+  --color-warning: #D8B47A;
+  --color-destructive: #E39A9A;
+  --color-ring: #8DAFE0;
+  --font-heading: "Fira Code", "IBM Plex Sans Thai", monospace;
+  --font-body: "Fira Sans", "IBM Plex Sans Thai", sans-serif;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 16px;
@@ -33,9 +23,4 @@
   --space-xl: 32px;
   --space-2xl: 48px;
   --space-3xl: 64px;
-}
-
-/* === COMPONENTS === */
-:root {
-
 }
