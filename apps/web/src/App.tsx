@@ -1,0 +1,422 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Bell,
+  Compass,
+  FilePlus2,
+  LayoutDashboard,
+  Map,
+  Search,
+} from 'lucide-react';
+import type {
+  ApplicationStatus,
+  JobEvaluationResult,
+  NotificationRecord,
+  WorkDay,
+} from '@routemind/shared';
+import {
+  type DashboardResponse,
+  type SearchFilterState,
+  type TransitStationDto,
+  api,
+} from './lib/api';
+import { LocationConsentBar } from './components/LocationConsentBar';
+import { DashboardView } from './features/DashboardView';
+import { JobSearchView } from './features/JobSearchView';
+import { RouteComparisonView } from './features/RouteComparisonView';
+import { IngestJobView } from './features/IngestJobView';
+import { TrackerAlertsView } from './features/TrackerAlertsView';
+
+type ActiveTab = 'dashboard' | 'search' | 'routes' | 'ingest' | 'tracker';
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
+  const [stations, setStations] = useState<TransitStationDto[]>([]);
+  const [evaluations, setEvaluations] = useState<JobEvaluationResult[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [activeFilters, setActiveFilters] = useState<SearchFilterState | null>(null);
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [applications, setApplications] = useState<
+    Array<{
+      id: string;
+      job_id: string;
+      job_title: string;
+      company_name: string | null;
+      source_url: string;
+      normalized_daily_wage: number | null;
+      location_text: string | null;
+      status: ApplicationStatus;
+      applied_via: string | null;
+      notes: string;
+      updated_at: string;
+    }>
+  >([]);
+
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isBusy, setIsBusy] = useState(false);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    const [dashData, stData, trackerData, notifData] = await Promise.all([
+      api.getDashboard(),
+      api.getStations(),
+      api.getTracker(),
+      api.getNotifications(),
+    ]);
+    setDashboard(dashData);
+    setStations(stData.stations);
+    setEvaluations(dashData.allEvaluations);
+    setApplications(trackerData.applications);
+    setNotifications(notifData.notifications);
+    setSelectedJobId((prev) => prev ?? dashData.allEvaluations[0]?.job.id ?? null);
+  }, []);
+
+  useEffect(() => {
+    loadAll()
+      .catch((err) => {
+        setBannerMessage(
+          err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ API ได้'
+        );
+      })
+      .finally(() => setIsInitialLoading(false));
+  }, [loadAll]);
+
+  const showToast = (msg: string) => {
+    setBannerMessage(msg);
+    setTimeout(() => {
+      setBannerMessage((cur) => (cur === msg ? null : cur));
+    }, 4500);
+  };
+
+  const handleSelectOrigin = async (input: {
+    label: string;
+    latitude: number;
+    longitude: number;
+    district?: string | null;
+    gpsConsentGranted: boolean;
+  }) => {
+    setIsBusy(true);
+    try {
+      await api.updateUserLocation(input);
+      await loadAll();
+      showToast(`เปลี่ยนจุดเริ่มต้นเป็น "${input.label}" และคำนวณค่าเดินทางใหม่ทั้งหมดแล้ว`);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handlePickOriginOnMap = (lat: number, lng: number) => {
+    void handleSelectOrigin({
+      label: `หมุดบนแผนที่ (${lat}, ${lng})`,
+      latitude: lat,
+      longitude: lng,
+      district: 'ปักหมุดเองบนแผนที่',
+      gpsConsentGranted: dashboard?.user.gpsConsentGranted ?? false,
+    });
+  };
+
+  const handleRunNaturalSearch = async (prompt: string) => {
+    setIsBusy(true);
+    try {
+      const res = await api.naturalSearch(prompt);
+      setEvaluations(res.results);
+      setActiveFilters(res.parsedFilters);
+      if (res.results[0]) setSelectedJobId(res.results[0].job.id);
+      const passed = res.results.filter((r) => r.matchPassed).length;
+      showToast(`AI แยกเงื่อนไขสำเร็จ พบงานที่ผ่านเกณฑ์ครบถ้วน ${passed} รายการ`);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRunStructuredFilter = async (params: {
+    employmentType?: string;
+    minWageDaily?: number;
+    workDays?: WorkDay[];
+    maxDistanceKm?: number;
+    maxTravelTimeMin?: number;
+    mode?: string;
+    keyword?: string;
+  }) => {
+    setIsBusy(true);
+    try {
+      const res = await api.searchJobs(params);
+      setEvaluations(res.results);
+      setActiveFilters(res.filters);
+      if (res.results[0]) setSelectedJobId(res.results[0].job.id);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleToggleSave = async (jobId: string) => {
+    const res = await api.toggleSaveJob(jobId);
+    await loadAll();
+    showToast(res.saved ? 'บันทึกงานเข้าสู่รายการโปรดแล้ว' : 'นำงานออกจากรายการบันทึกแล้ว');
+  };
+
+  const handleUpdateApplication = async (jobId: string, status: ApplicationStatus) => {
+    await api.updateApplication(jobId, { status });
+    await loadAll();
+    showToast(`อัปเดตสถานะการสมัครเป็น "${status}" เรียบร้อยแล้ว`);
+  };
+
+  const handleRunAgentScan = async () => {
+    setIsBusy(true);
+    try {
+      const res = await api.runAgentDiscovery();
+      await loadAll();
+      showToast(
+        res.discoveredCount > 0
+          ? `AI Agent ค้นพบงานใหม่ ${res.discoveredCount} รายการ (สร้างแจ้งเตือนใหม่ ${res.notificationsCreated} รายการ)`
+          : `สแกนครบ ${res.scannedCount} แหล่งแล้ว ข้อมูลทั้งหมดเป็นปัจจุบัน (ข้ามประกาศซ้ำ ${res.skippedDuplicates} รายการ)`
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const navItems: Array<{
+    key: ActiveTab;
+    label: string;
+    Icon: React.ElementType;
+    badge?: number;
+  }> = [
+    { key: 'dashboard', label: 'ภาพรวม', Icon: LayoutDashboard },
+    { key: 'search', label: 'ค้นหา & จัดอันดับ', Icon: Search },
+    { key: 'routes', label: 'แผนที่ 5 เส้นทาง', Icon: Map },
+    { key: 'ingest', label: 'AI แยกประกาศ', Icon: FilePlus2 },
+    {
+      key: 'tracker',
+      label: 'ติดตาม & แจ้งเตือน',
+      Icon: Bell,
+      badge: dashboard?.summary.unreadNotifications || undefined,
+    },
+  ];
+
+  return (
+    <div className="min-h-dvh bg-[#F0F9FF] text-[#0C4A6E]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#0369A1] focus:px-4 focus:py-2 focus:text-white"
+      >
+        ข้ามไปยังเนื้อหาหลัก
+      </a>
+
+      <div className="flex min-h-dvh flex-col lg:flex-row">
+        {/* Desktop App Shell Sidebar (MASTER.md App Shell Pattern) */}
+        <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-[#BAE6FD] bg-white p-5 lg:flex">
+          <div className="space-y-6">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0369A1] text-white shadow-sm">
+                <Compass className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <h1 className="font-heading text-base font-bold leading-tight text-[#0C4A6E]">
+                  RouteMind AI
+                </h1>
+                <p className="text-[11px] font-medium text-[#475569]">
+                  Job Hunter &amp; Route Planner
+                </p>
+              </div>
+            </div>
+
+            <nav aria-label="เมนูหลัก" className="space-y-1.5">
+              {navItems.map(({ key, label, Icon, badge }) => {
+                const active = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setActiveTab(key)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors duration-150 ${
+                      active
+                        ? 'bg-[#0369A1] text-white shadow-sm'
+                        : 'text-[#0C4A6E] hover:bg-[#F0F9FF]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{label}</span>
+                    </span>
+                    {badge !== undefined && badge > 0 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${
+                          active ? 'bg-white text-[#0369A1]' : 'bg-[#16A34A] text-black'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-3.5 text-xs text-[#475569]">
+            <p className="font-heading font-bold text-[#0C4A6E]">Weighted Score Formula</p>
+            <p className="mt-1 leading-relaxed">
+              รายได้สุทธิ 35% • เวลาเดินทาง 20% • ความเหมาะสม 20% • ความน่าเชื่อถือ 15% • ระยะทาง 10%
+            </p>
+          </div>
+        </aside>
+
+        {/* Mobile Top Bar */}
+        <header className="flex items-center justify-between border-b border-[#BAE6FD] bg-white px-4 py-3 lg:hidden">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0369A1] text-white">
+              <Compass className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <span className="font-heading text-sm font-bold text-[#0C4A6E]">
+              RouteMind AI
+            </span>
+          </div>
+          <span className="text-xs font-medium text-[#475569]">
+            AI Job &amp; Smart Transit
+          </span>
+        </header>
+
+        {/* Main Content Workspace */}
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-[1400px] flex-1 space-y-5 px-4 pb-24 pt-5 sm:px-6 lg:pb-10"
+        >
+          {/* Live Aria Status Toast */}
+          {bannerMessage && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-[#0369A1] bg-white px-4 py-3 text-sm font-semibold text-[#0C4A6E] shadow-sm"
+            >
+              {bannerMessage}
+            </div>
+          )}
+
+          {/* Global User Origin & PDPA Consent Bar */}
+          <LocationConsentBar
+            user={dashboard?.user ?? null}
+            stations={stations}
+            onSelectOrigin={handleSelectOrigin}
+            isUpdating={isBusy}
+          />
+
+          {isInitialLoading || !dashboard ? (
+            <div className="rounded-2xl border border-[#BAE6FD] bg-white p-12 text-center text-sm font-medium text-[#475569]">
+              กำลังโหลดข้อมูลประกาศงานและคำนวณเส้นทางกรุงเทพฯ...
+            </div>
+          ) : (
+            <>
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  summary={dashboard.summary}
+                  topRecommendations={dashboard.topRecommendations}
+                  onOpenJobDetail={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('search');
+                  }}
+                  onOpenRouteCompare={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('routes');
+                  }}
+                  onRunAgentScan={handleRunAgentScan}
+                  isRunningAgent={isBusy}
+                  onNavigateTab={(tab) => setActiveTab(tab)}
+                />
+              )}
+
+              {activeTab === 'search' && (
+                <JobSearchView
+                  evaluations={evaluations}
+                  selectedJobId={selectedJobId}
+                  onSelectJob={setSelectedJobId}
+                  onRunNaturalSearch={handleRunNaturalSearch}
+                  onRunStructuredFilter={handleRunStructuredFilter}
+                  onToggleSave={handleToggleSave}
+                  onUpdateApplication={handleUpdateApplication}
+                  onOpenRouteCompare={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('routes');
+                  }}
+                  activeFilters={activeFilters}
+                  isSearching={isBusy}
+                />
+              )}
+
+              {activeTab === 'routes' && dashboard.user.homeLocation && (
+                <RouteComparisonView
+                  origin={dashboard.user.homeLocation}
+                  evaluations={evaluations}
+                  selectedJobId={selectedJobId}
+                  onSelectJob={setSelectedJobId}
+                  onPickOriginOnMap={handlePickOriginOnMap}
+                />
+              )}
+
+              {activeTab === 'ingest' && (
+                <IngestJobView
+                  onIngestSuccess={async (newJobId) => {
+                    await loadAll();
+                    setSelectedJobId(newJobId);
+                  }}
+                />
+              )}
+
+              {activeTab === 'tracker' && (
+                <TrackerAlertsView
+                  savedJobs={dashboard.allEvaluations.filter((e) => e.isSaved)}
+                  applications={applications}
+                  notifications={notifications}
+                  preferences={dashboard.preferences}
+                  onToggleSave={handleToggleSave}
+                  onUpdateApplication={handleUpdateApplication}
+                  onMarkAllRead={async () => {
+                    await api.markAllNotificationsRead();
+                    await loadAll();
+                  }}
+                  onSavePreferences={async (patch) => {
+                    await api.updateUserPreferences(patch);
+                    await loadAll();
+                  }}
+                  onOpenJobInSearch={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('search');
+                  }}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {/* Mobile Bottom Navigation (<= 5 items per ui-ux-pro-max Navigation rule #9) */}
+        <nav
+          aria-label="เมนูมือถือ"
+          className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-[#BAE6FD] bg-white px-1 py-1.5 lg:hidden"
+        >
+          {navItems.map(({ key, label, Icon, badge }) => {
+            const active = activeTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveTab(key)}
+                className={`relative flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-lg px-1 text-[11px] font-semibold ${
+                  active ? 'text-[#0369A1]' : 'text-[#475569]'
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span className="mt-0.5 truncate">{label.split(' ')[0]}</span>
+                {badge !== undefined && badge > 0 && (
+                  <span className="absolute right-2 top-1 rounded-full bg-[#16A34A] px-1.5 text-[10px] font-bold text-black">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* RouteMind AI Design Tokens — Generated via ui-ux-pro-max-skill (MASTER.md & tokens.css) */
+:root {
+  --color-primary: #0369A1;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #0EA5E9;
+  --color-on-secondary: #0F172A;
+  --color-accent: #16A34A;
+  --color-on-accent: #000000;
+  --color-background: #F0F9FF;
+  --color-foreground: #0C4A6E;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #0C4A6E;
+  --color-muted: #E7EFF5;
+  --color-muted-foreground: #475569;
+  --color-border: #BAE6FD;
+  --color-destructive: #DC2626;
+  --color-on-destructive: #FFFFFF;
+  --color-ring: #0369A1;
+  --font-heading: "Fira Code", "IBM Plex Sans Thai", monospace;
+  --font-body: "Fira Sans", "IBM Plex Sans Thai", sans-serif;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-x: hidden;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.leaflet-container {
+  font-family: var(--font-body);
+  z-index: 10;
+}

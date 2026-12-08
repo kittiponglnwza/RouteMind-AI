@@ -1,0 +1,647 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  Bookmark,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  MapPin,
+  Navigation,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from 'lucide-react';
+import type {
+  ApplicationStatus,
+  EmploymentType,
+  JobEvaluationResult,
+  TransportMode,
+  WorkDay,
+} from '@routemind/shared';
+import type { SearchFilterState } from '../lib/api';
+import {
+  EmploymentBadge,
+  EmptyFieldTag,
+  ScorePill,
+  TransitBadge,
+  VerificationBadge,
+} from '../components/TransitBadge';
+
+const SAMPLE_NL_PROMPTS = [
+  'หางานพาร์ตไทม์วันเสาร์และอาทิตย์ ค่าแรงขั้นต่ำ 400 บาทต่อวัน อยู่ห่างจากตำแหน่งปัจจุบันไม่เกิน 10 กิโลเมตร และใช้เวลาเดินทางไม่เกิน 45 นาที',
+  'หางานบาริสต้าหรือคาเฟ่ พาร์ตไทม์ ค่าแรงขั้นต่ำ 500 บาท เดินทางด้วย BTS ไม่เกิน 30 นาที',
+  'หางานออนไลน์ Work From Home เสาร์และอาทิตย์ ค่าแรงขั้นต่ำ 450 บาท',
+  'หางานประจำ จันทร์-ศุกร์ ห่างไม่เกิน 8 กม.',
+];
+
+const WORK_DAY_LABELS: Array<{ key: WorkDay; label: string }> = [
+  { key: 'saturday', label: 'เสาร์' },
+  { key: 'sunday', label: 'อาทิตย์' },
+  { key: 'monday', label: 'จันทร์' },
+  { key: 'tuesday', label: 'อังคาร' },
+  { key: 'wednesday', label: 'พุธ' },
+  { key: 'thursday', label: 'พฤหัสบดี' },
+  { key: 'friday', label: 'ศุกร์' },
+];
+
+export function JobSearchView({
+  evaluations,
+  selectedJobId,
+  onSelectJob,
+  onRunNaturalSearch,
+  onRunStructuredFilter,
+  onToggleSave,
+  onUpdateApplication,
+  onOpenRouteCompare,
+  activeFilters,
+  isSearching,
+}: {
+  evaluations: JobEvaluationResult[];
+  selectedJobId: string | null;
+  onSelectJob: (id: string) => void;
+  onRunNaturalSearch: (prompt: string) => Promise<void>;
+  onRunStructuredFilter: (params: {
+    employmentType?: string;
+    minWageDaily?: number;
+    workDays?: WorkDay[];
+    maxDistanceKm?: number;
+    maxTravelTimeMin?: number;
+    mode?: string;
+    keyword?: string;
+  }) => Promise<void>;
+  onToggleSave: (jobId: string) => Promise<void>;
+  onUpdateApplication: (jobId: string, status: ApplicationStatus) => Promise<void>;
+  onOpenRouteCompare: (jobId: string) => void;
+  activeFilters: SearchFilterState | null;
+  isSearching: boolean;
+}) {
+  const [nlPrompt, setNlPrompt] = useState(SAMPLE_NL_PROMPTS[0]);
+  const [empType, setEmpType] = useState<string>('');
+  const [minWage, setMinWage] = useState<number>(activeFilters?.minWageDaily ?? 400);
+  const [maxDist, setMaxDist] = useState<number>(activeFilters?.maxDistanceKm ?? 12);
+  const [maxTime, setMaxTime] = useState<number>(activeFilters?.maxTravelTimeMin ?? 45);
+  const [modeFilter, setModeFilter] = useState<string>('');
+  const [selectedDays, setSelectedDays] = useState<WorkDay[]>(
+    activeFilters?.workDays ?? ['saturday', 'sunday']
+  );
+  const [onlyMatched, setOnlyMatched] = useState<boolean>(false);
+
+  const selectedEval =
+    evaluations.find((e) => e.job.id === selectedJobId) ?? evaluations[0] ?? null;
+
+  const displayedList = onlyMatched
+    ? evaluations.filter((e) => e.matchPassed)
+    : evaluations;
+
+  const toggleDay = (day: WorkDay) => {
+    setSelectedDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
+
+  const handleApplyStructured = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onRunStructuredFilter({
+      employmentType: empType || undefined,
+      minWageDaily: minWage,
+      workDays: selectedDays,
+      maxDistanceKm: maxDist,
+      maxTravelTimeMin: maxTime,
+      mode: modeFilter || undefined,
+    });
+  };
+
+  const handleNaturalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nlPrompt.trim()) return;
+    await onRunNaturalSearch(nlPrompt.trim());
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Natural Language AI Search Box (README §2.1 & Phase 4) */}
+      <section className="rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+        <form onSubmit={handleNaturalSubmit} className="space-y-3">
+          <label
+            htmlFor="nl-search-input"
+            className="flex items-center gap-2 font-heading text-sm font-bold text-[#0C4A6E]"
+          >
+            <Sparkles className="h-4 w-4 text-[#0369A1]" aria-hidden="true" />
+            <span>ค้นหางานด้วยคำสั่งภาษาธรรมชาติ (AI Natural Language Search)</span>
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="nl-search-input"
+              type="text"
+              value={nlPrompt}
+              onChange={(e) => setNlPrompt(e.target.value)}
+              placeholder="พิมพ์ความต้องการ เช่น หางานพาร์ตไทม์เสาร์-อาทิตย์ ค่าแรง 450+ ห่างไม่เกิน 10 กม..."
+              className="min-h-[46px] flex-1 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF]/60 px-4 py-2.5 text-sm text-[#0C4A6E] focus:border-[#0369A1] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0369A1]/25"
+            />
+            <button
+              type="submit"
+              disabled={isSearching}
+              className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+              <span>{isSearching ? 'กำลังวิเคราะห์...' : 'ให้ AI ค้นหา & จัดอันดับ'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-xs font-semibold text-[#475569]">ตัวอย่างคำสั่ง:</span>
+            {SAMPLE_NL_PROMPTS.map((sample, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setNlPrompt(sample);
+                  void onRunNaturalSearch(sample);
+                }}
+                className="cursor-pointer rounded-md border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-1 text-left text-xs font-medium text-[#0369A1] transition-colors hover:bg-sky-100"
+              >
+                {sample.length > 52 ? `${sample.slice(0, 52)}...` : sample}
+              </button>
+            ))}
+          </div>
+        </form>
+
+        {/* Always-Visible Structured Filter Strip (MASTER.md: No hidden filters!) */}
+        <form
+          onSubmit={handleApplyStructured}
+          className="mt-4 border-t border-slate-100 pt-4"
+          aria-label="ตัวกรองเงื่อนไขแบบละเอียด"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div>
+              <label htmlFor="filter-emp-type" className="block text-xs font-semibold text-[#475569]">
+                ประเภทงาน
+              </label>
+              <select
+                id="filter-emp-type"
+                value={empType}
+                onChange={(e) => setEmpType(e.target.value as EmploymentType | '')}
+                className="mt-1 min-h-[42px] w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-[#0C4A6E]"
+              >
+                <option value="">ทุกประเภท (พาร์ตไทม์/ประจำ/ออนไลน์)</option>
+                <option value="part_time">พาร์ตไทม์ (Part-time)</option>
+                <option value="full_time">งานประจำ (Full-time)</option>
+                <option value="online">ออนไลน์ (Work From Home)</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="filter-min-wage" className="block text-xs font-semibold text-[#475569]">
+                ค่าแรงขั้นต่ำ (บาท/วัน): <strong className="tabular-nums">฿{minWage}</strong>
+              </label>
+              <input
+                id="filter-min-wage"
+                type="number"
+                min={0}
+                step={50}
+                value={minWage}
+                onChange={(e) => setMinWage(Number(e.target.value))}
+                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums text-[#0C4A6E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="filter-max-dist" className="block text-xs font-semibold text-[#475569]">
+                ระยะทางสูงสุด (กม.): <strong className="tabular-nums">{maxDist} กม.</strong>
+              </label>
+              <input
+                id="filter-max-dist"
+                type="number"
+                min={1}
+                max={50}
+                value={maxDist}
+                onChange={(e) => setMaxDist(Number(e.target.value))}
+                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums text-[#0C4A6E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="filter-max-time" className="block text-xs font-semibold text-[#475569]">
+                เวลาเดินทางสูงสุด (นาที): <strong className="tabular-nums">{maxTime} น.</strong>
+              </label>
+              <input
+                id="filter-max-time"
+                type="number"
+                min={5}
+                max={180}
+                step={5}
+                value={maxTime}
+                onChange={(e) => setMaxTime(Number(e.target.value))}
+                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm tabular-nums text-[#0C4A6E]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="filter-mode" className="block text-xs font-semibold text-[#475569]">
+                วิธีเดินทางที่ต้องการ
+              </label>
+              <select
+                id="filter-mode"
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value as TransportMode | '')}
+                className="mt-1 min-h-[42px] w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-[#0C4A6E]"
+              >
+                <option value="">ระบบเลือกวิธีที่คุ้มที่สุด</option>
+                <option value="bts">BTS รถไฟฟ้า</option>
+                <option value="mrt">MRT รถไฟใต้ดิน</option>
+                <option value="bus">รถเมล์ ขสมก.</option>
+                <option value="grab">Grab</option>
+                <option value="walk">เดินเท้า</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-semibold text-[#475569]">วันทำงาน:</span>
+              {WORK_DAY_LABELS.map((d) => {
+                const active = selectedDays.includes(d.key);
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleDay(d.key)}
+                    className={`min-h-[36px] cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[#0369A1] bg-[#0369A1] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#0C4A6E]">
+                <input
+                  type="checkbox"
+                  checked={onlyMatched}
+                  onChange={(e) => setOnlyMatched(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0369A1]"
+                />
+                <span>แสดงเฉพาะงานที่ผ่านทุกเกณฑ์ ({evaluations.filter((e) => e.matchPassed).length})</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={isSearching}
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[#0369A1] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+              >
+                กรองตามตัวเลือกด้านบน
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      {/* Split Master-Detail Layout (MASTER.md App Shell) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left List (7 cols) */}
+        <div className="space-y-3 lg:col-span-7">
+          <div className="flex items-center justify-between px-1">
+            <p className="text-sm font-semibold text-[#0C4A6E]">
+              ผลลัพธ์จัดอันดับความคุ้มค่า ({displayedList.length} รายการ)
+            </p>
+            <span className="text-xs text-[#475569]">เรียงตาม Weighted Job Score สูงสุด</span>
+          </div>
+
+          {displayedList.map((item) => {
+            const isSelected = selectedEval?.job.id === item.job.id;
+            return (
+              <div
+                key={item.job.id}
+                onClick={() => onSelectJob(item.job.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && onSelectJob(item.job.id)}
+                className={`cursor-pointer rounded-xl border p-4 transition-colors duration-150 ${
+                  isSelected
+                    ? 'border-2 border-[#0369A1] bg-white shadow-md'
+                    : 'border-[#BAE6FD] bg-white hover:border-[#0369A1]/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <EmploymentBadge type={item.job.employmentType} />
+                      <VerificationBadge
+                        status={item.job.verificationStatus}
+                        scamRiskScore={item.job.scamRiskScore}
+                      />
+                      {item.matchPassed ? (
+                        <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                          ผ่านเกณฑ์ครบ
+                        </span>
+                      ) : (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                          ไม่ตรงบางข้อ
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-heading text-base font-bold text-[#0C4A6E]">
+                      {item.job.title}
+                    </h3>
+                    <p className="flex flex-wrap items-center gap-2 text-xs text-[#475569]">
+                      <span>{item.job.companyName ?? 'ไม่ระบุชื่อร้าน/บริษัท'}</span>
+                      <span>•</span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 text-[#0369A1]" aria-hidden="true" />
+                        {item.job.locationText ?? 'ไม่ระบุสถานที่'}
+                        {item.distanceKm !== null && ` (${item.distanceKm} กม.)`}
+                      </span>
+                    </p>
+                  </div>
+
+                  <ScorePill score={item.totalWeightedScore} />
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs tabular-nums">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>
+                      ค่าแรง:{' '}
+                      <strong className="text-[#0C4A6E]">
+                        {item.job.normalizedDailyWage !== null
+                          ? `฿${item.job.normalizedDailyWage.toLocaleString()}/วัน`
+                          : 'ไม่ระบุ'}
+                      </strong>
+                    </span>
+                    <span>
+                      สุทธิ:{' '}
+                      <strong className="text-sm text-[#16A34A]">
+                        {item.netIncomeDailyThb !== null
+                          ? `฿${item.netIncomeDailyThb.toLocaleString()}/วัน`
+                          : 'รอตรวจสอบ'}
+                      </strong>
+                    </span>
+                    {item.effectiveHourlyIncomeThb !== null && (
+                      <span className="text-[#0369A1]">
+                        (฿{item.effectiveHourlyIncomeThb}/ชม.จริง)
+                      </span>
+                    )}
+                  </div>
+
+                  {item.bestRouteOption && (
+                    <div className="flex items-center gap-2">
+                      <TransitBadge mode={item.bestRouteOption.mode} />
+                      <span className="inline-flex items-center gap-1 font-medium text-[#475569]">
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                        {item.bestRouteOption.durationOneWayMin} น. (ไป-กลับ ฿
+                        {item.bestRouteOption.fareRoundTripThb})
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right Detail & Value Breakdown Panel (5 cols — README §7.3 & §4.4) */}
+        <aside className="lg:col-span-5" aria-label="รายละเอียดประกาศงานและการวิเคราะห์ความคุ้มค่า">
+          {selectedEval ? (
+            <div className="sticky top-4 space-y-4 rounded-2xl border border-[#BAE6FD] bg-white p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <EmploymentBadge type={selectedEval.job.employmentType} />
+                    <VerificationBadge
+                      status={selectedEval.job.verificationStatus}
+                      scamRiskScore={selectedEval.job.scamRiskScore}
+                    />
+                  </div>
+                  <h3 className="mt-1.5 font-heading text-lg font-bold text-[#0C4A6E]">
+                    {selectedEval.job.title}
+                  </h3>
+                  <p className="text-sm font-medium text-[#475569]">
+                    {selectedEval.job.companyName ?? 'ไม่ระบุชื่อบริษัท/ร้านค้า'}
+                  </p>
+                </div>
+                <ScorePill score={selectedEval.totalWeightedScore} />
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenRouteCompare(selectedEval.job.id)}
+                  className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-black transition-opacity hover:opacity-90"
+                >
+                  <Navigation className="h-4 w-4" aria-hidden="true" />
+                  <span>เปิดแผนที่ & เทียบ 5 เส้นทาง</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleSave(selectedEval.job.id)}
+                  aria-pressed={Boolean(selectedEval.isSaved)}
+                  className={`inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    selectedEval.isSaved
+                      ? 'border-[#0369A1] bg-[#0369A1] text-white'
+                      : 'border-[#0369A1] bg-white text-[#0369A1] hover:bg-[#F0F9FF]'
+                  }`}
+                >
+                  <Bookmark className="h-4 w-4" aria-hidden="true" />
+                  <span>{selectedEval.isSaved ? 'บันทึกแล้ว' : 'บันทึกงาน'}</span>
+                </button>
+              </div>
+
+              {/* Scam Risk Warning Box if risky */}
+              {selectedEval.job.scamFlags.length > 0 && (
+                <div className="rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs text-red-900">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>การตรวจสอบความเสี่ยงประกาศ (Scam Risk {selectedEval.job.scamRiskScore}/100)</span>
+                  </div>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                    {selectedEval.job.scamFlags.map((f, i) => (
+                      <li key={i}>{f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Zero-Hallucination Missing / Ambiguous Warnings */}
+              {(selectedEval.job.missingFields.length > 0 ||
+                selectedEval.job.ambiguousFields.length > 0) && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>ข้อมูลที่ประกาศไม่ระบุชัด (AI ไม่สร้างข้อมูลเอง)</span>
+                  </div>
+                  {selectedEval.job.missingFields.length > 0 && (
+                    <p className="mt-1">
+                      ฟิลด์ที่รอตรวจสอบ: <strong>{selectedEval.job.missingFields.join(', ')}</strong>
+                    </p>
+                  )}
+                  {selectedEval.job.ambiguousFields.map((amb, i) => (
+                    <p key={i} className="mt-1">
+                      • {amb.reason}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {/* Net Income Math Card */}
+              <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-3.5 text-xs tabular-nums">
+                <h4 className="font-heading text-xs font-bold uppercase text-[#0369A1]">
+                  การคำนวณความคุ้มค่า (Job Value Analysis)
+                </h4>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-[#475569]">ค่าแรงต่อวัน:</span>
+                    <p className="text-sm font-bold text-[#0C4A6E]">
+                      {selectedEval.job.normalizedDailyWage !== null ? (
+                        `฿${selectedEval.job.normalizedDailyWage.toLocaleString()}`
+                      ) : (
+                        <EmptyFieldTag />
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[#475569]">ค่าเดินทางไป-กลับ:</span>
+                    <p className="text-sm font-bold text-amber-800">
+                      -฿{selectedEval.bestRouteOption?.fareRoundTripThb ?? 0}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[#475569]">รายได้สุทธิ (Net Income):</span>
+                    <p className="text-base font-bold text-[#16A34A]">
+                      {selectedEval.netIncomeDailyThb !== null ? (
+                        `฿${selectedEval.netIncomeDailyThb.toLocaleString()} / วัน`
+                      ) : (
+                        <EmptyFieldTag />
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[#475569]">รายได้ต่อชั่วโมงจริง:</span>
+                    <p className="text-base font-bold text-[#0369A1]">
+                      {selectedEval.effectiveHourlyIncomeThb !== null ? (
+                        `฿${selectedEval.effectiveHourlyIncomeThb} / ชม.`
+                      ) : (
+                        <EmptyFieldTag />
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 5-Axis Weighted Scoring Breakdown (README §4.4) */}
+              <div className="space-y-2 text-xs">
+                <h4 className="font-heading font-bold text-[#0C4A6E]">
+                  สัดส่วนคะแนนจัดอันดับ (Weighted Scoring Model)
+                </h4>
+                {[
+                  { label: 'รายได้สุทธิ (35%)', val: selectedEval.incomeNormScore },
+                  { label: 'เวลาเดินทาง (20%)', val: selectedEval.travelTimeNormScore },
+                  { label: 'ความเหมาะสมของงาน (20%)', val: selectedEval.jobMatchNormScore },
+                  { label: 'ความน่าเชื่อถือประกาศ (15%)', val: selectedEval.reliabilityNormScore },
+                  { label: 'ระยะทาง (10%)', val: selectedEval.distanceNormScore },
+                ].map((axis) => (
+                  <div key={axis.label}>
+                    <div className="flex justify-between tabular-nums">
+                      <span className="text-[#475569]">{axis.label}</span>
+                      <span className="font-semibold text-[#0C4A6E]">{Math.round(axis.val)}/100</span>
+                    </div>
+                    <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        style={{ width: `${Math.min(100, Math.max(0, axis.val))}%` }}
+                        className="h-full bg-[#0369A1]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Match Reasons & Unmet Criteria */}
+              <div className="space-y-1.5 border-t border-slate-100 pt-3 text-xs">
+                {selectedEval.matchReasons.map((r, i) => (
+                  <div key={i} className="flex items-start gap-1.5 text-emerald-900">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" aria-hidden="true" />
+                    <span>{r}</span>
+                  </div>
+                ))}
+                {selectedEval.unmetCriteria.map((u, i) => (
+                  <div key={i} className="flex items-start gap-1.5 text-red-800">
+                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" aria-hidden="true" />
+                    <span>{u}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Full Job Details & Original URL */}
+              <div className="space-y-2 border-t border-slate-100 pt-3 text-xs text-[#475569]">
+                <p className="leading-relaxed text-[#0C4A6E]">{selectedEval.job.description}</p>
+                <p>
+                  <strong>ตารางงาน:</strong>{' '}
+                  {selectedEval.job.workScheduleText ??
+                    (selectedEval.job.workDays.length > 0
+                      ? selectedEval.job.workDays.join(', ')
+                      : 'ไม่ระบุ / รอตรวจสอบ')}
+                </p>
+                <p>
+                  <strong>ช่องทางติดต่อ:</strong>{' '}
+                  {selectedEval.job.contactChannels.length > 0
+                    ? selectedEval.job.contactChannels.join(' | ')
+                    : 'ดูในลิงก์ประกาศต้นฉบับ'}
+                </p>
+                <p>
+                  <strong>แหล่งที่มา:</strong> {selectedEval.job.sourceName ?? 'แหล่งประกาศงาน'}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <a
+                    href={selectedEval.job.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[#0369A1] hover:underline"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>เปิด URL ต้นฉบับเพื่อตรวจสอบ</span>
+                  </a>
+
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="apply-status-select" className="text-[11px] font-semibold">
+                      สถานะสมัคร:
+                    </label>
+                    <select
+                      id="apply-status-select"
+                      value={selectedEval.applicationStatus ?? ''}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          void onUpdateApplication(
+                            selectedEval.job.id,
+                            e.target.value as ApplicationStatus
+                          );
+                        }
+                      }}
+                      className="min-h-[34px] cursor-pointer rounded border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-1 text-xs font-semibold text-[#0C4A6E]"
+                    >
+                      <option value="">ยังไม่สมัคร</option>
+                      <option value="interested">สนใจ</option>
+                      <option value="applied">ส่งใบสมัครแล้ว</option>
+                      <option value="interview">นัดสัมภาษณ์</option>
+                      <option value="accepted">ได้รับการตอบรับ</option>
+                      <option value="rejected">ไม่ผ่าน</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#BAE6FD] bg-white p-6 text-center text-sm text-[#475569]">
+              เลือกประกาศงานทางด้านซ้ายเพื่อดูการวิเคราะห์รายได้สุทธิและคะแนนความคุ้มค่า
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

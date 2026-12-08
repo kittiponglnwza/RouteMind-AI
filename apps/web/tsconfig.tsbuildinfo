@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/bangkokroutemap.tsx","./src/components/locationconsentbar.tsx","./src/components/transitbadge.tsx","./src/features/dashboardview.tsx","./src/features/ingestjobview.tsx","./src/features/jobsearchview.tsx","./src/features/routecomparisonview.tsx","./src/features/trackeralertsview.tsx","./src/lib/api.ts"],"version":"5.9.3"}
