@@ -3,16 +3,17 @@ import { type SourceType, isSafeExternalHttpUrl } from '@routemind/shared';
 import { checkDuplicateJob, parseJobPosting } from '../ai-parser/parser.js';
 import { geocodeBangkokLocation } from '../geolocation/google-geocoder.js';
 import { evaluateAndRankJobs } from '../matching-ranking/evaluator.js';
+import { fetchAllLivePublicJobs, type LiveFeedItem } from './live-sources.js';
 import {
   createNotificationForMatch,
   getApplicationStatusMap,
+  getJobBySourceUrl,
   getSavedJobIds,
   getSourceReliabilityMap,
-  getUserPreferences,
   getUserPreferenceId,
+  getUserPreferences,
   getUserProfile,
   insertParsedJob,
-  getJobBySourceUrl,
   listAllJobs,
   persistRouteAndScore,
   updateParsedJobFromFeed,
@@ -25,7 +26,11 @@ interface AuthorizedFeedPost {
   postedAt?: string | null;
 }
 
-export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-default'): Promise<{
+export async function runAgentDiscoveryScan(
+  db: DatabaseSync,
+  userId = 'user-default',
+  options: { includePublicFeeds?: boolean } = {}
+): Promise<{
   scannedCount: number;
   discoveredCount: number;
   skippedDuplicates: number;
@@ -33,6 +38,7 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
   notificationsCreated: number;
   newJobIds: string[];
   feedConfigured: boolean;
+  sourcesUsed: string[];
   message: string;
 }> {
   const existing = listAllJobs(db);
@@ -47,10 +53,14 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
   let skippedDuplicates = 0;
   let notificationsCreated = 0;
   const newJobIds: string[] = [];
+  const sourcesUsed: string[] = [];
 
-  let feedPosts: AuthorizedFeedPost[] = [];
+  const feedPosts: LiveFeedItem[] = [];
   const externalFeedUrl = process.env.AUTHORIZED_JOB_FEED_URL?.trim();
   const feedUrlValid = Boolean(externalFeedUrl && isSafeExternalHttpUrl(externalFeedUrl).valid);
+  const includePublicFeeds =
+    options.includePublicFeeds ?? process.env.DISABLE_PUBLIC_LIVE_FEEDS !== '1';
+
   if (externalFeedUrl && feedUrlValid) {
     try {
       const controller = new AbortController();
@@ -62,29 +72,41 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
         const items = Array.isArray(payload)
           ? payload
           : payload && typeof payload === 'object' && Array.isArray((payload as { items?: unknown }).items)
-            ? (payload as { items: unknown[] }).items
-            : [];
-        if (Array.isArray(items)) {
-          const allowedTypes: SourceType[] = [
-            'facebook_page', 'facebook_public_url', 'job_website',
-            'company_website', 'user_url',
-          ];
-          feedPosts = items.filter((item): item is AuthorizedFeedPost => {
+          ? (payload as { items: unknown[] }).items
+          : [];
+        const allowedTypes: SourceType[] = [
+          'facebook_page',
+          'facebook_public_url',
+          'job_website',
+          'company_website',
+          'user_url',
+        ];
+        const customItems = items
+          .filter((item): item is AuthorizedFeedPost => {
             if (!item || typeof item !== 'object') return false;
             const entry = item as Partial<AuthorizedFeedPost>;
-            if (typeof entry.rawText !== 'string' || !entry.rawText.trim() || typeof entry.sourceUrl !== 'string') return false;
+            if (typeof entry.rawText !== 'string' || !entry.rawText.trim() || typeof entry.sourceUrl !== 'string') {
+              return false;
+            }
             if (!entry.sourceType || !allowedTypes.includes(entry.sourceType)) return false;
             const sourceCheck = isSafeExternalHttpUrl(entry.sourceUrl);
-            if (!sourceCheck.valid || /\.(?:example|invalid)$/i.test(new URL(entry.sourceUrl).hostname)) return false;
+            if (!sourceCheck.valid || /\.(?:example|invalid)$/i.test(new URL(entry.sourceUrl).hostname)) {
+              return false;
+            }
             return true;
-          }).map((entry) => ({
-            ...entry,
+          })
+          .map((entry) => ({
+            sourceUrl: entry.sourceUrl,
+            sourceType: entry.sourceType,
+            rawText: entry.rawText,
             postedAt:
-              typeof (entry as AuthorizedFeedPost).postedAt === 'string' &&
-              Number.isFinite(Date.parse((entry as AuthorizedFeedPost).postedAt!))
-                ? new Date((entry as AuthorizedFeedPost).postedAt!).toISOString()
+              typeof entry.postedAt === 'string' && Number.isFinite(Date.parse(entry.postedAt))
+                ? new Date(entry.postedAt).toISOString()
                 : null,
           }));
+        if (customItems.length > 0) {
+          feedPosts.push(...customItems);
+          sourcesUsed.push(`Custom Feed (${customItems.length})`);
         }
       }
     } catch {
@@ -92,7 +114,16 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
     }
   }
 
-  if (!externalFeedUrl || !feedUrlValid) {
+  if (includePublicFeeds) {
+    const publicLive = await fetchAllLivePublicJobs();
+    if (publicLive.items.length > 0) {
+      feedPosts.push(...publicLive.items);
+      sourcesUsed.push(...publicLive.sourcesUsed);
+    }
+  }
+
+  const anySourceConfigured = feedUrlValid || includePublicFeeds;
+  if (!anySourceConfigured) {
     return {
       scannedCount: 0,
       discoveredCount: 0,
@@ -100,7 +131,8 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
       skippedDuplicates: 0,
       notificationsCreated: 0,
       newJobIds: [],
-      feedConfigured: feedUrlValid,
+      feedConfigured: false,
+      sourcesUsed: [],
       message: externalFeedUrl
         ? 'URL ฟีดงานไม่ถูกต้องหรือเข้าถึงไม่ได้ ระบบไม่ได้เพิ่มประกาศ'
         : 'ยังไม่ได้ตั้งค่าแหล่งฟีดงานที่ได้รับอนุญาต',
@@ -116,13 +148,18 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
       notificationsCreated: 0,
       newJobIds: [],
       feedConfigured: true,
-      message: 'ตรวจฟีดแล้ว แต่ไม่มีประกาศที่อ่านได้ ระบบไม่ได้เพิ่มข้อมูลตัวอย่าง',
+      sourcesUsed: [],
+      message: 'ตรวจแหล่งงานสดแล้ว แต่ยังดึงประกาศไม่สำเร็จในรอบนี้ (ระบบไม่สร้างข้อมูลตัวอย่าง)',
     };
   }
 
   for (const item of feedPosts) {
-    const parsed = await parseJobPosting(item.rawText);
-    const resolvedLocation = await geocodeBangkokLocation(parsed.locationText ?? item.rawText);
+    const parsed = await parseJobPosting(item.rawText, item.hints);
+    const resolvedLocation =
+      parsed.employmentType === 'online'
+        ? null
+        : await geocodeBangkokLocation(item.hints?.locationHint ?? parsed.locationText ?? item.rawText);
+
     const sameSource = getJobBySourceUrl(db, item.sourceUrl);
     if (sameSource) {
       const refreshed = updateParsedJobFromFeed(db, sameSource.id, {
@@ -201,7 +238,7 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
     }
   }
 
-  db.prepare("UPDATE job_sources SET last_synced_at = ? WHERE is_authorized_feed = 1").run(
+  db.prepare('UPDATE job_sources SET last_synced_at = ? WHERE is_authorized_feed = 1').run(
     new Date().toISOString()
   );
 
@@ -213,6 +250,9 @@ export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-def
     notificationsCreated,
     newJobIds,
     feedConfigured: true,
-    message: `ตรวจฟีดล่าสุด ${feedPosts.length} รายการ เพิ่ม ${discoveredCount} และอัปเดต ${refreshedCount} รายการ`,
+    sourcesUsed,
+    message: `ดึงประกาศจริงล่าสุด ${feedPosts.length} รายการ${
+      sourcesUsed.length > 0 ? ` (${sourcesUsed.join(', ')})` : ''
+    } — เพิ่มใหม่ ${discoveredCount} อัปเดต ${refreshedCount}`,
   };
 }

@@ -6,6 +6,7 @@ import { ZodError, z } from 'zod';
 import {
   type DashboardSummary,
   type EmploymentType,
+  type SourceType,
   type TransportMode,
   UpdateApplicationSchema,
   UpdateUserLocationSchema,
@@ -15,6 +16,7 @@ import {
 } from '@routemind/shared';
 import { createDatabase } from './db/database.js';
 import { seedDatabase } from './db/seed.js';
+import { parseJobPosting } from './modules/ai-parser/parser.js';
 import {
   clearGoogleSessionCookie,
   clearGoogleStateCookie,
@@ -51,7 +53,9 @@ import {
   type CreateCalendarEventInput,
 } from './modules/calendar/calendar.js';
 import { BANGKOK_STATIONS } from './modules/geolocation/geocoder.js';
+import { geocodeBangkokLocation } from './modules/geolocation/google-geocoder.js';
 import { runAgentDiscoveryScan } from './modules/discovery/auto-agent.js';
+import { fetchJobTextFromUrl } from './modules/discovery/url-fetcher.js';
 import {
   type SearchFilterCriteria,
   evaluateAndRankJobs,
@@ -62,21 +66,40 @@ import {
   ensureGoogleUser,
   getApplicationStatusMap,
   getJobById,
+  getJobBySourceUrl,
   getSavedJobIds,
   getSourceReliabilityMap,
   getUserPreferences,
   getUserPreferenceId,
   getUserProfile,
+  insertParsedJob,
   listAllJobs,
   listApplicationsDetailed,
   listNotifications,
   markAllNotificationsRead,
   persistRouteAndScore,
   toggleSavedJob,
+  updateParsedJobFromFeed,
   updateUserLocation,
   updateUserPreferences,
   upsertApplication,
 } from './modules/jobs/repository.js';
+
+const ImportJobSchema = z.object({
+  sourceUrl: z.string().trim().optional().default(''),
+  rawText: z.string().optional().default(''),
+  sourceType: z
+    .enum([
+      'facebook_page',
+      'facebook_public_url',
+      'job_website',
+      'company_website',
+      'user_url',
+      'user_text',
+    ])
+    .optional(),
+  postedAt: z.string().trim().nullable().optional(),
+});
 
 const RegisterSchema = z.object({
   email: z.string().trim().email('กรุณากรอกอีเมลให้ถูกต้อง'),
@@ -157,20 +180,46 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   });
 
-  // Refresh the authorized live feed every few minutes; the UI always shows its last sync time.
+  // Refresh live public feeds (JobBKK Bangkok + Remotive) and optional custom feed.
+  const publicFeedsEnabled =
+    dbPath !== ':memory:' && process.env.DISABLE_PUBLIC_LIVE_FEEDS !== '1';
   let agentTimer: ReturnType<typeof setInterval> | null = null;
+  let inFlightLiveSync: Promise<void> | null = null;
+  let lastLiveSyncAttemptMs = 0;
+
+  async function ensureInitialLiveSync(userId: string): Promise<void> {
+    if (!publicFeedsEnabled && !process.env.AUTHORIZED_JOB_FEED_URL?.trim()) return;
+    if (listAllJobs(db).length > 0) return;
+    if (Date.now() - lastLiveSyncAttemptMs < 60_000) return;
+    if (!inFlightLiveSync) {
+      lastLiveSyncAttemptMs = Date.now();
+      inFlightLiveSync = runAgentDiscoveryScan(db, userId, {
+        includePublicFeeds: publicFeedsEnabled,
+      })
+        .then(() => {})
+        .catch(() => {})
+        .finally(() => {
+          inFlightLiveSync = null;
+        });
+    }
+    await inFlightLiveSync;
+  }
+
   const requestedInterval = Number(
     process.env.FEED_SYNC_INTERVAL_MINUTES ?? process.env.AGENT_SCAN_INTERVAL_MINUTES ?? 5
   );
   const intervalMin = Number.isFinite(requestedInterval) ? Math.max(0, requestedInterval) : 5;
   if (
-    process.env.AUTHORIZED_JOB_FEED_URL?.trim() &&
+    (publicFeedsEnabled || process.env.AUTHORIZED_JOB_FEED_URL?.trim()) &&
     Number.isFinite(intervalMin) &&
     intervalMin > 0 &&
-    dbPath !== ':memory:'
+    dbPath !== ':memory:' &&
+    process.env.VERCEL !== '1'
   ) {
     const runScheduledSync = () => {
-      void runAgentDiscoveryScan(db).catch(() => {});
+      void runAgentDiscoveryScan(db, 'user-default', {
+        includePublicFeeds: publicFeedsEnabled,
+      }).catch(() => {});
     };
     const startupSync = setTimeout(runScheduledSync, 0);
     startupSync.unref?.();
@@ -451,6 +500,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.get('/api/dashboard', async (req) => {
     const userId = activeUserId(req);
+    await ensureInitialLiveSync(userId);
     const { results, user, pref } = await computeEvaluationsForCurrentUser(undefined, userId);
 
     // Populate job_scores & routes tables on initial read if empty
@@ -506,10 +556,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return {
       summary,
       jobFeed: {
-        configured: Boolean(
-          process.env.AUTHORIZED_JOB_FEED_URL?.trim() &&
-          isSafeExternalHttpUrl(process.env.AUTHORIZED_JOB_FEED_URL.trim()).valid
-        ),
+        configured:
+          publicFeedsEnabled ||
+          Boolean(
+            process.env.AUTHORIZED_JOB_FEED_URL?.trim() &&
+              isSafeExternalHttpUrl(process.env.AUTHORIZED_JOB_FEED_URL.trim()).valid
+          ),
         lastSyncedAt: feedSync.last_synced_at,
         syncIntervalMinutes: Number(
           Number.isFinite(requestedInterval) ? Math.max(0, requestedInterval) : 5
@@ -633,6 +685,104 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     reply.status(410).send({ error: 'เพิ่มประกาศด้วยตนเองถูกปิดไว้ ระบบใช้ข้อมูลจากฟีดสดเท่านั้น' })
   );
 
+  app.post('/api/jobs/import', async (req, reply) => {
+    const body = ImportJobSchema.parse(req.body ?? {});
+    const rawUrl = body.sourceUrl.trim();
+    let rawText = body.rawText.trim();
+    let hints: { titleHint?: string | null; companyHint?: string | null } | undefined;
+
+    if (rawUrl) {
+      const check = isSafeExternalHttpUrl(rawUrl);
+      if (!check.valid) {
+        return reply.status(400).send({ error: check.reason ?? 'URL ไม่ปลอดภัยหรือไม่ถูกต้อง' });
+      }
+    }
+
+    const isFacebookUrl =
+      rawUrl !== '' && /(?:^|\.)(?:facebook\.com|fb\.me)$/i.test(new URL(rawUrl).hostname);
+
+    if (!rawText && rawUrl) {
+      if (isFacebookUrl) {
+        return reply.status(400).send({
+          error:
+            'โพสต์ในกลุ่ม Facebook ติดหน้าล็อกอิน กรุณาวางข้อความโพสต์ร่วมกับลิงก์ หรือใช้ปุ่มลัด Bookmarklet บน Chrome',
+        });
+      }
+      const fetched = await fetchJobTextFromUrl(rawUrl);
+      if (!fetched.ok || !fetched.extracted?.combinedText?.trim()) {
+        return reply.status(400).send({
+          error:
+            fetched.platformWarning ??
+            'ไม่สามารถดึงข้อความจากลิงก์นี้ได้โดยตรง กรุณาก๊อปข้อความประกาศมาวางร่วมกับลิงก์ต้นทาง',
+        });
+      }
+      rawText = fetched.extracted.combinedText.trim();
+      hints = {
+        titleHint: fetched.extracted.titleHint,
+        companyHint: fetched.extracted.companyHint,
+      };
+    }
+
+    if (!rawText) {
+      return reply.status(400).send({
+        error: 'กรุณาวางข้อความประกาศงาน (และลิงก์โพสต์ต้นทางถ้ามี)',
+      });
+    }
+
+    const resolvedSourceType: SourceType =
+      body.sourceType ??
+      (isFacebookUrl
+        ? 'facebook_public_url'
+        : rawUrl
+        ? 'user_url'
+        : 'user_text');
+    const canonicalSourceUrl =
+      rawUrl || `https://user-submitted.invalid/post/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const postedAt =
+      body.postedAt && Number.isFinite(Date.parse(body.postedAt))
+        ? new Date(body.postedAt).toISOString()
+        : new Date().toISOString();
+
+    const parsed = await parseJobPosting(rawText, hints);
+    const resolvedLocation =
+      parsed.employmentType === 'online'
+        ? null
+        : await geocodeBangkokLocation(parsed.locationText ?? rawText);
+
+    const existing = rawUrl ? getJobBySourceUrl(db, canonicalSourceUrl) : null;
+    const savedJob = existing
+      ? updateParsedJobFromFeed(db, existing.id, {
+          parsed,
+          rawText,
+          sourceUrl: canonicalSourceUrl,
+          sourceType: resolvedSourceType,
+          resolvedLocation,
+          postedAt,
+        })
+      : insertParsedJob(db, {
+          parsed,
+          rawText,
+          sourceUrl: canonicalSourceUrl,
+          sourceType: resolvedSourceType,
+          authorizedFeed: true,
+          resolvedLocation,
+          postedAt,
+        });
+
+    const userId = activeUserId(req);
+    const { results, pref } = await computeEvaluationsForCurrentUser(undefined, userId);
+    const evaluation = results.find((r) => r.job.id === savedJob.id) ?? null;
+    if (evaluation) {
+      persistRouteAndScore(db, evaluation, userId, pref.id);
+    }
+
+    return reply.status(existing ? 200 : 201).send({
+      status: existing ? 'updated' : 'imported',
+      job: savedJob,
+      evaluation,
+    });
+  });
+
   app.post('/api/jobs/:id/save', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!getJobById(db, id)) {
@@ -672,7 +822,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   app.post('/api/agent/discover', async (req) => {
-    return runAgentDiscoveryScan(db, activeUserId(req));
+    const body = (req.body ?? {}) as { includePublicFeeds?: boolean };
+    const includePublic =
+      typeof body.includePublicFeeds === 'boolean'
+        ? body.includePublicFeeds
+        : publicFeedsEnabled;
+    return runAgentDiscoveryScan(db, activeUserId(req), {
+      includePublicFeeds: includePublic,
+    });
   });
 
   app.get('/api/calendar/events', async (req) => ({

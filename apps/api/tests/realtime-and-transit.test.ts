@@ -64,4 +64,33 @@ describe('Zero-Fake-Data DB, Real Bangkok Rail Graph & Route Geometry', () => {
     expect(mrt.boardStation).not.toBeNull();
     expect(mrt.alightStation).not.toBeNull();
   });
+
+  it('routes BTS Siam -> Sala Daeng directly via Ratchadamri, Mo Chit -> Rama 9 via Chatuchak, connects Purple Line, and generates mixed BTS+MRT & walk options', async () => {
+    const siamToSalaDaeng = findShortestRailPath('BTS-CEN', 'BTS-S2')!;
+    expect(siamToSalaDaeng.stations.map((s) => s.code)).toEqual(['BTS-CEN', 'BTS-S1', 'BTS-S2']);
+
+    const mochitToRama9 = findShortestRailPath('BTS-N8', 'MRT-BL20')!;
+    expect(mochitToRama9.stations.map((s) => s.code)).toContain('MRT-BL13');
+    expect(mochitToRama9.stations.length).toBeLessThanOrEqual(10);
+
+    const purpleToSiam = findShortestRailPath('MRT-PP11', 'BTS-CEN');
+    expect(purpleToSiam).not.toBeNull();
+    expect(purpleToSiam!.stations.map((s) => s.code)).toContain('MRT-PP16');
+
+    const ari = resolveBangkokLocation('BTS อารีย์')!;
+    const huaiKhwang = resolveBangkokLocation('MRT ห้วยขวาง')!;
+    const mixedPlan = await planMultiModalRoutes(ari, huaiKhwang);
+    expect(mixedPlan.options.some((o) => o.mode === 'mixed')).toBe(true);
+
+    const nearAri = {
+      ...ari,
+      id: 'loc-near-ari',
+      latitude: ari.latitude + 0.001,
+      longitude: ari.longitude + 0.001,
+    };
+    const walkPlan = await planMultiModalRoutes(ari, nearAri);
+    const recommended = walkPlan.options.find((o) => o.id === walkPlan.recommendedOptionId)!;
+    expect(recommended.mode).toBe('walk');
+    expect(recommended.fareRoundTripThb).toBe(0);
+  });
 });

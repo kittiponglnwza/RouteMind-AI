@@ -155,23 +155,37 @@ export function BangkokRouteMap({
       const lines = routeSegments
         .filter((segment) => segment.geometry.length > 1)
         .map((segment) => {
-          const rail = segment.mode === 'bts' || segment.mode === 'mrt';
+          const rail = segment.mode === 'bts' || segment.mode === 'mrt' || segment.mode === 'mixed';
+          const railColor = segment.mode === 'mixed' ? '#83BCA2' : '#8DAFE0';
           const line = L.polyline(segment.geometry, {
-            color: rail ? '#8DAFE0' : '#8996A9',
+            color: rail ? railColor : '#8996A9',
             weight: rail ? 5 : 3,
             dashArray: rail ? undefined : '5 6',
             opacity: rail ? 0.95 : 0.72,
           }).addTo(group);
           if (rail) {
             segment.geometry.forEach((point, index) => {
-              if (index === 0 || index === segment.geometry.length - 1 || index % 2 === 0) {
-                L.circleMarker(point, {
-                  radius: 4,
+              const isBoard = index === 0;
+              const isAlight = index === segment.geometry.length - 1;
+              if (isBoard || isAlight || index % 2 === 0) {
+                const dot = L.circleMarker(point, {
+                  radius: isBoard || isAlight ? 6 : 4,
                   color: '#0B121D',
                   weight: 2,
-                  fillColor: '#8DAFE0',
+                  fillColor: isBoard || isAlight ? '#E5EAF2' : railColor,
                   fillOpacity: 1,
                 }).addTo(group);
+                if (isBoard && selectedRouteOption?.boardStation) {
+                  dot.bindTooltip(
+                    `ขึ้นที่ ${escapeHtml(selectedRouteOption.boardStation.system.toUpperCase())} ${escapeHtml(selectedRouteOption.boardStation.nameTh)}`,
+                    { direction: 'top' }
+                  );
+                } else if (isAlight && selectedRouteOption?.alightStation) {
+                  dot.bindTooltip(
+                    `ลงที่ ${escapeHtml(selectedRouteOption.alightStation.system.toUpperCase())} ${escapeHtml(selectedRouteOption.alightStation.nameTh)}`,
+                    { direction: 'top' }
+                  );
+                }
               }
             });
           }

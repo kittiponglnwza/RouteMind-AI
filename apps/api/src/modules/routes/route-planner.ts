@@ -231,9 +231,145 @@ export async function planMultiModalRoutes(
     calculatedAt: now,
   };
 
-  const options = [btsPath ? btsOpt : null, mrtPath ? mrtOpt : null].filter(
-    (option): option is RouteOptionRecord => option !== null
-  );
+  const options: RouteOptionRecord[] = [];
+
+  // Optional direct walk when origin & destination are close (<= 1.2 km)
+  if (straightKm <= 1.2) {
+    const walkKm = round2(Math.max(0.1, straightKm * 1.2));
+    const walkMin = Math.max(2, Math.round((walkKm / 4.8) * 60));
+    options.push({
+      id: `opt-walk-${crypto.randomUUID().slice(0, 8)}`,
+      routeId,
+      mode: 'walk',
+      summaryLabel: `เดินเท้าตรงไปยังสถานที่ทำงาน (${walkKm} กม.)`,
+      originStop: origin.label,
+      destinationStop: destination.label,
+      stationOrStopCount: 0,
+      transfersCount: 0,
+      distanceKm: walkKm,
+      durationOneWayMin: walkMin,
+      fareOneWayThb: 0,
+      fareRoundTripThb: 0,
+      steps: [
+        {
+          instruction: `เดินเท้าจากจุดเริ่มต้นไปยัง ${destination.label}`,
+          mode: 'walk',
+          durationMin: walkMin,
+          distanceKm: walkKm,
+          fareThb: 0,
+        },
+      ],
+      geometry: [
+        [origin.latitude, origin.longitude],
+        [destination.latitude, destination.longitude],
+      ],
+      segments: [
+        {
+          mode: 'walk',
+          lineName: 'เส้นทางเดินเท้าโดยประมาณ',
+          geometry: [
+            [origin.latitude, origin.longitude],
+            [destination.latitude, destination.longitude],
+          ],
+        },
+      ],
+      boardStation: null,
+      alightStation: null,
+      deepLinkUrl: null,
+      isEstimated: true,
+      disclaimerText: `ระยะเดินเท้าเป็นค่าประมาณ | ${disclaimer}`,
+      calculatedAt: now,
+    });
+  }
+
+  if (btsPath && btsCalc.hops > 0) options.push(btsOpt);
+  if (mrtPath && mrtCalc.hops > 0) options.push(mrtOpt);
+
+  // 3. Mixed BTS <-> MRT interchange option when nearest stations are on different rail systems
+  const anyOrig = findNearestStation(origin.latitude, origin.longitude);
+  const anyDest = findNearestStation(destination.latitude, destination.longitude);
+  if (anyOrig.station.system !== anyDest.station.system) {
+    const mixedPath = findShortestRailPath(anyOrig.station.code, anyDest.station.code);
+    if (mixedPath && mixedPath.stations.length >= 2) {
+      const mixedHops = mixedPath.stations.length - 1;
+      const btsHops = mixedPath.stations.filter((s) => s.system === 'bts').length - 1;
+      const mrtHops = mixedPath.stations.filter((s) => s.system === 'mrt').length - 1;
+      const mixedRailFare =
+        (btsHops > 0 ? estimateBtsFare(btsHops) : 17) +
+        (mrtHops > 0 ? Math.min(45, 17 + Math.round(mrtHops * 2.5)) : 17);
+      const feedIn = buildFeederStep(
+        `${anyOrig.station.system.toUpperCase()} ${anyOrig.station.nameTh}`,
+        anyOrig.distanceKm,
+        true
+      );
+      const feedOut = buildFeederStep(
+        `${anyDest.station.system.toUpperCase()} ${anyDest.station.nameTh}`,
+        anyDest.distanceKm,
+        false
+      );
+      const mixedRailMin = Math.max(6, Math.round(mixedHops * 2.3) + 6 + mixedPath.transfers * 5);
+      const mixedOneWayFare = mixedRailFare + feedIn.extraFare + feedOut.extraFare;
+      const mixedOneWayMin = mixedRailMin + feedIn.extraMin + feedOut.extraMin;
+      const mixedTrack = mixedPath.stations.map(
+        (station) => [station.latitude, station.longitude] as [number, number]
+      );
+      const mixedGeometry = [
+        [origin.latitude, origin.longitude] as [number, number],
+        ...mixedTrack,
+        [destination.latitude, destination.longitude] as [number, number],
+      ];
+      options.push({
+        id: `opt-mixed-${crypto.randomUUID().slice(0, 8)}`,
+        routeId,
+        mode: 'mixed',
+        summaryLabel: `${anyOrig.station.system.toUpperCase()} ${anyOrig.station.nameTh} ↔ ${anyDest.station.system.toUpperCase()} ${anyDest.station.nameTh} (เชื่อมต่อ BTS/MRT)`,
+        originStop: `${anyOrig.station.system.toUpperCase()} ${anyOrig.station.nameTh}`,
+        destinationStop: `${anyDest.station.system.toUpperCase()} ${anyDest.station.nameTh}`,
+        stationOrStopCount: mixedHops,
+        transfersCount:
+          mixedPath.transfers + (feedIn.extraFare > 0 ? 1 : 0) + (feedOut.extraFare > 0 ? 1 : 0),
+        distanceKm: round2(mixedPath.distanceKm + anyOrig.distanceKm + anyDest.distanceKm),
+        durationOneWayMin: mixedOneWayMin,
+        fareOneWayThb: mixedOneWayFare,
+        fareRoundTripThb: mixedOneWayFare * 2,
+        steps: [
+          feedIn.step,
+          {
+            instruction: `เชื่อมต่อรถไฟฟ้า ${mixedPath.stations.map((s) => `${s.system.toUpperCase()} ${s.nameTh}`).join(' → ')}`,
+            mode: 'mixed',
+            durationMin: mixedRailMin,
+            distanceKm: mixedPath.distanceKm,
+            fareThb: mixedRailFare,
+            lineName: 'BTS ↔ MRT',
+          },
+          feedOut.step,
+        ],
+        geometry: mixedGeometry,
+        segments: [
+          { mode: 'walk', lineName: 'ทางเข้าสถานีโดยประมาณ', geometry: [mixedGeometry[0], mixedGeometry[1]] },
+          { mode: 'mixed', lineName: 'แนวสถานีเชื่อมต่อ BTS ↔ MRT', geometry: mixedTrack },
+          {
+            mode: 'walk',
+            lineName: 'ทางออกจากสถานีโดยประมาณ',
+            geometry: [mixedGeometry[mixedGeometry.length - 2], mixedGeometry[mixedGeometry.length - 1]],
+          },
+        ],
+        boardStation: anyOrig.station as RouteStation,
+        alightStation: anyDest.station as RouteStation,
+        deepLinkUrl: null,
+        isEstimated: true,
+        disclaimerText: `แนวสถานีเชื่อมต่อ BTS/MRT จากโครงข่ายสถานี ค่าเวลาและค่าโดยสารเป็นค่าประมาณ | ${disclaimer}`,
+        calculatedAt: now,
+      });
+    }
+  }
+
+  // Fallback if both rail options had 0 hops and straightKm > 1.2
+  if (options.length === 0) {
+    if (btsPath) options.push(btsOpt);
+    if (mrtPath) options.push(mrtOpt);
+  }
+
   const recommended = options.length > 0 ? options.reduce((best, option) =>
     option.fareRoundTripThb + option.durationOneWayMin * 2.1 <
     best.fareRoundTripThb + best.durationOneWayMin * 2.1

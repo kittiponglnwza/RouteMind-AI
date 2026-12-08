@@ -15,6 +15,11 @@ export interface HtmlExtractedHints {
   titleHint: string | null;
   companyHint: string | null;
   combinedText: string;
+  locationHint?: string | null;
+  contactsHint?: string[];
+  employmentTypeHint?: EmploymentType | null;
+  wageAmountHint?: number | null;
+  wageUnitHint?: WageUnit | null;
 }
 
 export interface DuplicateCandidate {
@@ -440,14 +445,32 @@ function extractLocationText(text: string, employmentType: EmploymentType): stri
 
 function extractContacts(text: string): string[] {
   const contacts = new Set<string>();
-  const phones = text.matchAll(/\b0\d{1,2}[-\s]?\d{3}[-\s]?\d{4}\b/g);
-  for (const p of phones) contacts.add(`โทร ${p[0]}`);
+  const phones = text.matchAll(/(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{4}(?!\d)/g);
+  for (const p of phones) {
+    const clean = p[0].replace(/\s+/g, '-');
+    if (clean.replace(/-/g, '') === '025147474') continue;
+    contacts.add(`โทร ${clean}`);
+  }
 
   const emails = text.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g);
-  for (const e of emails) contacts.add(e[0]);
+  for (const e of emails) {
+    const addr = e[0].toLowerCase();
+    if (addr === 'support@jobbkk.com' || addr === 'info@jobbkk.com') continue;
+    contacts.add(e[0]);
+  }
 
-  const lines = text.matchAll(/(?:LINE|ไลน์)\s*[:ID]*\s*(@?[A-Za-z0-9._-]{3,30})/gi);
-  for (const l of lines) contacts.add(`LINE: ${l[1]}`);
+  const lineUrls = text.matchAll(/https?:\/\/(?:lin\.ee|line\.me\/ti\/p)\/[^\s<>)"',]+/gi);
+  for (const lu of lineUrls) contacts.add(lu[0].replace(/[.)]+$/, ''));
+
+  const fbUrls = text.matchAll(/https?:\/\/(?:www\.|m\.)?(?:facebook\.com|fb\.me)\/[^\s<>)"',]+/gi);
+  for (const fu of fbUrls) contacts.add(fu[0].replace(/[.)]+$/, ''));
+
+  const lines = text.matchAll(/(?<![ก-๙A-Za-z])(?:ID\s*LINE|LINE\s*ID|LINE|ไลน์)\s*[:=]?\s*(@?[A-Za-z0-9._-]{3,30})/gi);
+  for (const l of lines) {
+    const id = l[1].trim();
+    if (/^(?:id|official|oa|add|line|http|https|work|from|home|remote)$/i.test(id)) continue;
+    contacts.add(`LINE: ${id}`);
+  }
 
   const atHandles = text.matchAll(/(?:ทักไลน์|แอดไลน์)\s*(@[A-Za-z0-9._-]{3,30})/gi);
   for (const a of atHandles) contacts.add(`LINE: ${a[1]}`);
@@ -556,13 +579,18 @@ export function parseJobPostingSync(
   hints?: Partial<HtmlExtractedHints>
 ): ParsedJobDraft {
   const text = rawText.replace(/\s+/g, ' ').trim();
-  const employmentType = detectEmploymentType(text);
+  const employmentType = hints?.employmentTypeHint ?? detectEmploymentType(text);
   const { title, companyName } = extractTitleAndCompany(text, hints);
-  const wageInfo = extractWage(text);
+  const wageInfo =
+    hints?.wageAmountHint && hints?.wageUnitHint
+      ? { wageAmount: hints.wageAmountHint, wageUnit: hints.wageUnitHint }
+      : extractWage(text);
   const hoursInfo = extractWorkingHours(text, wageInfo.wageUnit);
   const workDays = extractWorkDays(text);
-  const locationText = extractLocationText(text, employmentType);
-  const contactChannels = extractContacts(text);
+  const locationText = hints?.locationHint?.trim() || extractLocationText(text, employmentType);
+  const contactChannels = Array.from(
+    new Set([...(hints?.contactsHint ?? []), ...extractContacts(text)])
+  );
 
   const experienceRequired = /ไม่จำกัดประสบการณ์|ไม่ต้องมีประสบการณ์/i.test(text)
     ? 'ไม่จำกัดประสบการณ์'

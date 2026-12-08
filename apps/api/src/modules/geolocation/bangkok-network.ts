@@ -43,15 +43,24 @@ function buildRailGraph(): Map<string, RailEdge[]> {
     const key = `${station.system}:${station.line}`;
     lines.set(key, [...(lines.get(key) ?? []), station]);
   }
-  for (const stations of lines.values()) {
+  for (const [key, stations] of lines.entries()) {
     stations.sort((a, b) => a.seq - b.seq);
-    for (let i = 1; i < stations.length; i++) addEdge(stations[i - 1], stations[i]);
+    for (let i = 1; i < stations.length; i++) {
+      // Silom line splits at BTS-CEN: BTS-W1 (seq -1) <-> BTS-CEN <-> BTS-S1 (seq 1).
+      // Never link BTS-W1 directly to BTS-S1 bypassing Siam.
+      if (key === 'bts:silom' && stations[i - 1].code === 'BTS-W1' && stations[i].code === 'BTS-S1') {
+        continue;
+      }
+      addEdge(stations[i - 1], stations[i]);
+    }
   }
 
-  // Paid area interchange links. A small transfer penalty makes equal-distance
-  // alternatives prefer fewer changes without inventing road geometry.
+  // Paid-area / direct interchange links across Bangkok BTS & MRT lines.
   const interchanges: Array<[string, string]> = [
     ['BTS-CEN', 'BTS-W1'],
+    ['BTS-CEN', 'BTS-S1'],
+    ['BTS-N8', 'MRT-BL13'],
+    ['BTS-N9', 'MRT-BL14'],
     ['BTS-E4', 'MRT-BL22'],
     ['BTS-S2', 'MRT-BL26'],
     ['MRT-BL10', 'MRT-PP16'],

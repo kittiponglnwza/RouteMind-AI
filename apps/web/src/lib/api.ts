@@ -219,12 +219,35 @@ export const api = {
     requestJson<{
       scannedCount: number;
       discoveredCount: number;
+      refreshedCount?: number;
       skippedDuplicates: number;
       notificationsCreated: number;
       newJobIds: string[];
       feedConfigured: boolean;
+      sourcesUsed?: string[];
       message: string;
     }>('/api/agent/discover', { method: 'POST' }),
+
+  importJobPost: (input: {
+    sourceUrl?: string;
+    rawText?: string;
+    sourceType?:
+      | 'facebook_page'
+      | 'facebook_public_url'
+      | 'job_website'
+      | 'company_website'
+      | 'user_url'
+      | 'user_text';
+    postedAt?: string | null;
+  }) =>
+    requestJson<{
+      status: 'imported' | 'updated';
+      job: JobRecord;
+      evaluation: JobEvaluationResult | null;
+    }>('/api/jobs/import', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
 
   getAuthStatus: () => requestJson<AuthStatusResponse>('/api/auth/status'),
 

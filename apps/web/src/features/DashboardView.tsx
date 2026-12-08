@@ -2,22 +2,13 @@ import React from 'react';
 import { ArrowRight, CalendarDays, ExternalLink, MapPinned, Plus, RefreshCw } from 'lucide-react';
 import type { JobEvaluationResult } from '@routemind/shared';
 import type { DashboardResponse } from '../lib/api';
+import { ContactChips, safeExternalHref } from '../components/ContactChips';
 
 function displayDate(value: string | null | undefined): string {
   if (!value) return 'วันที่ประกาศไม่ระบุ';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'วันที่ประกาศไม่ระบุ';
   return new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium' }).format(date);
-}
-
-function sourceHref(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.hostname.endsWith('.invalid')) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
 }
 
 function Metric({ label, value, detail }: { label: string; value: string | number; detail: string }) {
@@ -72,17 +63,17 @@ export function DashboardView({
             onClick={() => onNavigateTab('ingest')}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-ink transition-colors hover:bg-accent/90"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" /> ตั้งค่าแหล่งงาน
+            <Plus className="h-4 w-4" aria-hidden="true" /> นำเข้าจากกลุ่ม Facebook
           </button>
           <button
             type="button"
             onClick={onRunAgentScan}
             disabled={!hasFeed || isRunningAgent}
-            title={hasFeed ? 'ตรวจฟีดงานที่ตั้งค่าไว้' : 'ยังไม่ได้ตั้งค่าแหล่งฟีดงาน'}
+            title={hasFeed ? 'ดึงประกาศงานล่าสุดจากแหล่งจริง' : 'ยังไม่ได้ตั้งค่าแหล่งฟีดงาน'}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line px-4 text-sm font-medium text-fg transition-colors hover:bg-well disabled:cursor-not-allowed disabled:text-fg-muted"
           >
             <RefreshCw className={`h-4 w-4 ${isRunningAgent ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {isRunningAgent ? 'กำลังตรวจฟีด' : 'ตรวจฟีดงาน'}
+            {isRunningAgent ? 'กำลังดึงงานสด' : 'ดึงงานสดตอนนี้'}
           </button>
         </div>
       </section>
@@ -137,7 +128,7 @@ export function DashboardView({
           <div className="divide-y divide-line border-y border-line">
             {topRecommendations.map((evaluation) => {
               const { job, bestRouteOption: route } = evaluation;
-              const href = sourceHref(job.sourceUrl);
+              const href = safeExternalHref(job.sourceUrl);
               return (
                 <article key={job.id} className="grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_220px] md:items-center">
                   <div className="min-w-0">
@@ -145,33 +136,46 @@ export function DashboardView({
                       <span>{job.companyName || 'ไม่ระบุบริษัท'}</span>
                       <span aria-hidden="true">·</span>
                       <span>{displayDate(job.postedAt)}</span>
+                      {job.sourceName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="rounded bg-well px-1.5 py-0.5 text-[11px] text-accent">
+                            {job.sourceName}
+                          </span>
+                        </>
+                      )}
                       {job.verificationStatus === 'needs_review' && <span className="text-warn">ต้องตรวจสอบรายละเอียด</span>}
                     </div>
                     <h4 className="mt-1 font-heading text-lg font-medium text-fg">{job.title}</h4>
                     <p className="mt-1 text-sm text-fg-muted">{job.locationText || 'ไม่ระบุสถานที่ทำงาน'}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                       {job.normalizedDailyWage !== null ? (
-                        <span className="font-medium text-fg">฿{job.normalizedDailyWage.toLocaleString('th-TH')} / วัน</span>
+                        <span className="font-medium tabular-nums text-fg">฿{job.normalizedDailyWage.toLocaleString('th-TH')} / วัน</span>
                       ) : <span className="text-fg-muted">ไม่ระบุค่าจ้าง</span>}
                       <span className="inline-flex items-center gap-1.5 text-fg-muted">
                         <MapPinned className="h-4 w-4" aria-hidden="true" />
-                        {route ? `${route.mode.toUpperCase()} · ประมาณ ${route.durationOneWayMin} นาที` : 'ยังคำนวณเส้นทางไม่ได้'}
+                        {route ? `${route.mode.toUpperCase()} · ประมาณ ${route.durationOneWayMin} นาที` : 'เลือกจุดเริ่มต้นเพื่อดูเส้นทาง'}
                       </span>
                       {href ? (
-                        <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
-                          ดูแหล่งประกาศ <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+                          เปิดโพสต์ต้นทาง <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       ) : (
                         <span className="text-fg-muted">ที่มา: {job.sourceName || 'ผู้ใช้เพิ่มเอง'}</span>
                       )}
                     </div>
+                    {job.contactChannels.length > 0 && (
+                      <div className="mt-2.5">
+                        <ContactChips contacts={job.contactChannels} compact />
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2 md:justify-end">
-                    <button type="button" onClick={() => onOpenJobDetail(job.id)} className="min-h-10 rounded-lg border border-line px-3.5 text-sm font-medium text-fg hover:bg-well">
+                    <button type="button" onClick={() => onOpenJobDetail(job.id)} className="min-h-10 cursor-pointer rounded-lg border border-line px-3.5 text-sm font-medium text-fg hover:bg-well">
                       ดูรายละเอียด
                     </button>
                     {job.location?.nearestStationCode && job.location.geocodeConfidence !== 'unknown' && (
-                      <button type="button" onClick={() => onOpenRouteCompare(job.id)} className="min-h-10 rounded-lg bg-accent px-3.5 text-sm font-semibold text-ink hover:bg-accent/90">
+                      <button type="button" onClick={() => onOpenRouteCompare(job.id)} className="min-h-10 cursor-pointer rounded-lg bg-accent px-3.5 text-sm font-semibold text-ink hover:bg-accent/90">
                         ดูเส้นทาง
                       </button>
                     )}

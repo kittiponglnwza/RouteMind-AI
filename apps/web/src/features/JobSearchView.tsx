@@ -26,6 +26,7 @@ import {
   TransitBadge,
   VerificationBadge,
 } from '../components/TransitBadge';
+import { ContactChips, safeExternalHref } from '../components/ContactChips';
 
 const SAMPLE_NL_PROMPTS = [
   'หางานพาร์ตไทม์วันเสาร์และอาทิตย์ ค่าแรงขั้นต่ำ 400 บาทต่อวัน อยู่ห่างจากตำแหน่งปัจจุบันไม่เกิน 10 กิโลเมตร และใช้เวลาเดินทางไม่เกิน 45 นาที',
@@ -275,8 +276,7 @@ export function JobSearchView({
                 <option value="">ระบบเลือกวิธีที่คุ้มที่สุด</option>
                 <option value="bts">BTS รถไฟฟ้า</option>
                 <option value="mrt">MRT รถไฟใต้ดิน</option>
-                <option value="bus">รถเมล์ ขสมก.</option>
-                <option value="grab">Grab</option>
+                <option value="mixed">เชื่อมต่อ BTS ↔ MRT</option>
                 <option value="walk">เดินเท้า</option>
               </select>
             </div>
@@ -338,6 +338,12 @@ export function JobSearchView({
             </p>
             <span className="text-xs text-fg-muted">เรียงตาม Weighted Job Score สูงสุด</span>
           </div>
+
+          {displayedList.length === 0 && (
+            <div className="rounded-xl border border-line bg-card p-8 text-center text-sm text-fg-muted">
+              ไม่พบประกาศงานที่ตรงเงื่อนไข ลองปิดตัวกรอง “แสดงเฉพาะงานที่ผ่านทุกเกณฑ์” หรือกดดึงงานสดในหน้า แหล่งประกาศสด
+            </div>
+          )}
 
           {displayedList.map((item) => {
             const isSelected = selectedEval?.job.id === item.job.id;
@@ -466,7 +472,7 @@ export function JobSearchView({
                   className="inline-flex min-h-[42px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-ink transition-opacity hover:opacity-90"
                 >
                   <Navigation className="h-4 w-4" aria-hidden="true" />
-                  <span>เปิดแผนที่ & เทียบ 5 เส้นทาง</span>
+                  <span>เปิดแผนที่ &amp; เทียบเส้นทาง</span>
                 </button>
                 <button
                   type="button"
@@ -617,25 +623,27 @@ export function JobSearchView({
                       ? selectedEval.job.workDays.join(', ')
                       : 'ไม่ระบุ / รอตรวจสอบ')}
                 </p>
-                <p>
-                  <strong>ช่องทางติดต่อ:</strong>{' '}
-                  {selectedEval.job.contactChannels.length > 0
-                    ? selectedEval.job.contactChannels.join(' | ')
-                    : 'ดูในลิงก์ประกาศต้นฉบับ'}
-                </p>
+                <div className="space-y-1.5">
+                  <strong className="block text-fg">ช่องทางติดต่อ (Contact):</strong>
+                  <ContactChips contacts={selectedEval.job.contactChannels} showEmpty />
+                </div>
                 <p>
                   <strong>แหล่งที่มา:</strong> {selectedEval.job.sourceName ?? 'แหล่งประกาศงาน'}
                 </p>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <a
-                    href={selectedEval.job.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-accent hover:underline"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>เปิด URL ต้นฉบับเพื่อตรวจสอบ</span>
-                  </a>
+                  {safeExternalHref(selectedEval.job.sourceUrl) ? (
+                    <a
+                      href={safeExternalHref(selectedEval.job.sourceUrl)!}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 font-semibold text-accent hover:bg-accent/20"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>เปิดโพสต์ต้นทาง</span>
+                    </a>
+                  ) : (
+                    <span className="text-fg-muted">ไม่มีลิงก์ต้นทางภายนอก</span>
+                  )}
 
                   <div className="flex items-center gap-1.5">
                     <label htmlFor="apply-status-select" className="text-[11px] font-semibold">

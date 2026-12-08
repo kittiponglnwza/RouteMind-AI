@@ -366,13 +366,21 @@ function ensureSourceForType(
     user_url: 70,
     user_text: 65,
   };
+  const friendlyName =
+    sourceType === 'user_text'
+      ? 'ข้อความที่ผู้ใช้เพิ่ม'
+      : sourceType === 'facebook_public_url' || sourceType === 'facebook_page'
+      ? sourceUrl.includes('/groups/')
+        ? 'กลุ่ม Facebook'
+        : 'Facebook'
+      : new URL(sourceOrigin).hostname.replace(/^www\./, '');
   db.prepare(
     `INSERT INTO job_sources (id, source_type, name, base_url, reliability_base_score, is_authorized_feed, last_synced_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     sourceType,
-    sourceType === 'user_text' ? 'ข้อความที่ผู้ใช้เพิ่ม' : new URL(sourceOrigin).hostname,
+    friendlyName,
     sourceOrigin,
     scoreMap[sourceType] ?? 70,
     authorizedFeed ? 1 : 0,
@@ -497,6 +505,9 @@ export function updateParsedJobFromFeed(
   const resolvedLoc = Object.prototype.hasOwnProperty.call(params, 'resolvedLocation')
     ? params.resolvedLocation ?? null
     : resolveBangkokLocation(parsed.locationText ?? rawText);
+  const existingLocRow = db
+    .prepare('SELECT location_id FROM jobs WHERE id = ?')
+    .get(jobId) as { location_id: string | null } | undefined;
   let locationId: string | null = null;
   if (resolvedLoc) {
     if (resolvedLoc.id === 'loc-online') {
@@ -504,6 +515,24 @@ export function updateParsedJobFromFeed(
         | { id: string }
         | undefined;
       locationId = onlineExists?.id ?? null;
+    } else if (existingLocRow?.location_id && existingLocRow.location_id !== 'loc-online') {
+      locationId = existingLocRow.location_id;
+      db.prepare(
+        `UPDATE locations
+         SET label = ?, address_text = ?, district = ?, province = ?, latitude = ?, longitude = ?,
+             geocode_confidence = ?, nearest_station_code = ?
+         WHERE id = ?`
+      ).run(
+        resolvedLoc.label,
+        resolvedLoc.addressText,
+        resolvedLoc.district,
+        resolvedLoc.province,
+        resolvedLoc.latitude,
+        resolvedLoc.longitude,
+        resolvedLoc.geocodeConfidence,
+        resolvedLoc.nearestStationCode,
+        locationId
+      );
     } else {
       locationId = `loc-${crypto.randomUUID().slice(0, 8)}`;
       db.prepare(

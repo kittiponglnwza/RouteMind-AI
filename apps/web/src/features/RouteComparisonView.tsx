@@ -16,6 +16,7 @@ import {
   calculateNetIncome,
 } from '@routemind/shared';
 import { BangkokRouteMap } from '../components/BangkokRouteMap';
+import { ContactChips, safeExternalHref } from '../components/ContactChips';
 import { EmptyFieldTag, TransitBadge } from '../components/TransitBadge';
 
 export function RouteComparisonView({
@@ -43,9 +44,8 @@ export function RouteComparisonView({
 
   const activeOption: RouteOptionRecord | null =
     plan?.options.find((o) => o.id === selectedOptionId) ??
-    plan?.options.find((o) => o.mode === 'bts') ??
-    plan?.options.find((o) => o.mode === 'mrt') ??
     plan?.options.find((o) => o.id === plan.recommendedOptionId) ??
+    plan?.options[0] ??
     null;
 
   return (
@@ -60,11 +60,27 @@ export function RouteComparisonView({
             {activeEval ? activeEval.job.title : 'เลือกตำแหน่งงานเพื่อดูเส้นทาง'}
           </h2>
           {activeEval && (
-            <p className="text-xs text-fg-muted">
-              จาก <strong>{origin.label}</strong> →{' '}
-              <strong>{activeEval.job.locationText ?? 'สถานที่ทำงาน'}</strong>
-              {plan && ` (ระยะเส้นตรง ${plan.straightDistanceKm} กม.)`}
-            </p>
+            <div className="mt-1 space-y-2">
+              <p className="text-xs text-fg-muted">
+                จาก <strong>{origin.label}</strong> →{' '}
+                <strong>{activeEval.job.locationText ?? 'สถานที่ทำงาน'}</strong>
+                {plan && ` (ระยะเส้นตรง ${plan.straightDistanceKm} กม.)`}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {safeExternalHref(activeEval.job.sourceUrl) && (
+                  <a
+                    href={safeExternalHref(activeEval.job.sourceUrl)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/20"
+                  >
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    <span>เปิดโพสต์ต้นทาง</span>
+                  </a>
+                )}
+                <ContactChips contacts={activeEval.job.contactChannels} compact />
+              </div>
+            </div>
           )}
         </div>
 

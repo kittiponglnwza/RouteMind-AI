@@ -94,6 +94,27 @@ export function App() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{ url: string; text: string }>(() => {
+    if (typeof window === 'undefined') return { url: '', text: '' };
+    const params = new URLSearchParams(window.location.search);
+    const url = params.get('importUrl') ?? '';
+    const text = params.get('importText') ?? '';
+    if (url || text) {
+      try {
+        window.sessionStorage.setItem('routemind_pending_import', JSON.stringify({ url, text }));
+      } catch {
+        // ignore storage restrictions
+      }
+      return { url, text };
+    }
+    try {
+      const saved = window.sessionStorage.getItem('routemind_pending_import');
+      if (saved) return JSON.parse(saved) as { url: string; text: string };
+    } catch {
+      // ignore storage parse issues
+    }
+    return { url: '', text: '' };
+  });
 
   const showToast = useCallback((msg: string) => {
     setBannerMessage(msg);
@@ -165,14 +186,21 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const authResult = params.get('googleAuth');
     const authReason = params.get('reason');
-    if (authResult) {
+    const hasImportParams = params.has('importUrl') || params.has('importText');
+    if (authResult || hasImportParams) {
       params.delete('googleAuth');
       params.delete('reason');
+      params.delete('importUrl');
+      params.delete('importText');
+      if (hasImportParams) {
+        params.set('tab', 'ingest');
+        setActiveTabState('ingest');
+      }
       const query = params.toString();
       window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
       if (authResult === 'connected') {
         showToast('เข้าสู่ระบบด้วย Google และเชื่อมบัญชีเรียบร้อยแล้ว');
-      } else {
+      } else if (authResult) {
         setLoginNotice(oauthFailureNotice(authReason));
       }
     }
@@ -586,8 +614,29 @@ export function App() {
                   configured={dashboard.jobFeed.configured}
                   lastSyncedAt={dashboard.jobFeed.lastSyncedAt}
                   syncIntervalMinutes={dashboard.jobFeed.syncIntervalMinutes}
+                  totalJobs={dashboard.summary.totalJobs}
                   isBusy={isBusy}
+                  initialImportUrl={pendingImport.url}
+                  initialImportText={pendingImport.text}
                   onSync={() => void handleRunAgentScan()}
+                  onImportedJob={async () => {
+                    setPendingImport({ url: '', text: '' });
+                    try {
+                      window.sessionStorage.removeItem('routemind_pending_import');
+                    } catch {
+                      // ignore
+                    }
+                    await loadAll();
+                    showToast('นำเข้าประกาศงานและวิเคราะห์ช่องทางติดต่อแล้ว');
+                  }}
+                  onOpenRouteCompare={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('routes');
+                  }}
+                  onOpenJobDetail={(jobId) => {
+                    setSelectedJobId(jobId);
+                    setActiveTab('search');
+                  }}
                 />
               )}
 

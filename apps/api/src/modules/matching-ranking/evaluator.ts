@@ -15,7 +15,7 @@ import {
   round2,
 } from '@routemind/shared';
 import { calculateReliabilityScore } from '../ai-parser/parser.js';
-import { planMultiModalRoutes } from '../routes/route-planner.js';
+import { planMultiModalRoutes, planOnlineJobRoute } from '../routes/route-planner.js';
 
 export interface SearchFilterCriteria {
   employmentTypes: EmploymentType[];
@@ -135,9 +135,13 @@ function selectPreferredRouteOption(
   preferredModes: TransportMode[]
 ): RouteOptionRecord | null {
   if (plan.options.length === 0) return null;
+  const expandedModes = new Set(preferredModes);
+  if (expandedModes.has('bts') && expandedModes.has('mrt')) {
+    expandedModes.add('mixed');
+  }
   const allowed =
     preferredModes.length > 0
-      ? plan.options.filter((o) => preferredModes.includes(o.mode))
+      ? plan.options.filter((o) => expandedModes.has(o.mode))
       : plan.options;
   const pool = allowed.length > 0 ? allowed : plan.options;
 
@@ -191,6 +195,19 @@ export async function evaluateAndRankJobs(params: {
     let distanceKm: number | null = null;
 
     if (job.employmentType === 'online') {
+      const onlineOrigin: LocationPoint = origin ?? {
+        id: 'loc-online',
+        label: 'ทำงานออนไลน์ (Work From Home)',
+        addressText: null,
+        district: 'ออนไลน์',
+        province: 'กรุงเทพมหานคร',
+        latitude: 0,
+        longitude: 0,
+        geocodeConfidence: 'unknown',
+        nearestStationCode: null,
+      };
+      routePlan = planOnlineJobRoute(onlineOrigin);
+      bestOption = routePlan.options[0] ?? null;
       distanceKm = 0;
     } else if (origin?.nearestStationCode && job.location?.nearestStationCode) {
       routePlan = await planMultiModalRoutes(origin, job.location);
