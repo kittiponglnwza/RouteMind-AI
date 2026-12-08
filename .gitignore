@@ -5,9 +5,12 @@ build/
 *.db-shm
 *.db-wal
 *.sqlite
+data/*.sqlite*
 .env
 .env.local
 coverage/
 .DS_Store
 Thumbs.db
 *.log
+__pycache__/
+*.pyc

@@ -1,0 +1,16 @@
+{
+  "name": "@routemind/api",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --no-warnings src/server.ts",
+    "start": "tsx --no-warnings src/server.ts",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.1",
+    "@routemind/shared": "*",
+    "fastify": "^5.2.0",
+    "zod": "^3.24.1"
+  }
+}
