@@ -7,18 +7,40 @@ import { ZodError } from 'zod';
 import {
   type DashboardSummary,
   type EmploymentType,
-  IngestJobInputSchema,
   type TransportMode,
   UpdateApplicationSchema,
   UpdateUserLocationSchema,
   type WorkDay,
+  isSafeExternalHttpUrl,
   round2,
 } from '@routemind/shared';
 import { createDatabase } from './db/database.js';
 import { seedDatabase } from './db/seed.js';
+import {
+  clearGoogleSessionCookie,
+  clearGoogleStateCookie,
+  exchangeGoogleCode,
+  getGoogleSession,
+  googleAuthorizationUrl,
+  googleOAuthConfigured,
+  googleSessionCookie,
+  googleStateCookie,
+  insertGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
+  isGoogleOAuthSecure,
+  makeGoogleOAuthState,
+  matchesGoogleOAuthState,
+} from './modules/auth/google-oauth.js';
+import {
+  calendarEventToIcs,
+  createCalendarEvent,
+  getCalendarEvent,
+  listCalendarEvents,
+  removeCalendarEvent,
+  type CreateCalendarEventInput,
+} from './modules/calendar/calendar.js';
 import { BANGKOK_STATIONS } from './modules/geolocation/geocoder.js';
-import { checkDuplicateJob, parseJobPosting } from './modules/ai-parser/parser.js';
-import { fetchJobTextFromUrl } from './modules/discovery/url-fetcher.js';
+import { geocodeBangkokLocation } from './modules/geolocation/google-geocoder.js';
 import { runAgentDiscoveryScan } from './modules/discovery/auto-agent.js';
 import {
   type SearchFilterCriteria,
@@ -28,13 +50,14 @@ import {
 import { planMultiModalRoutes, planOnlineJobRoute } from './modules/routes/route-planner.js';
 import {
   createNotificationForMatch,
+  ensureGoogleUser,
   getApplicationStatusMap,
   getJobById,
   getSavedJobIds,
   getSourceReliabilityMap,
   getUserPreferences,
+  getUserPreferenceId,
   getUserProfile,
-  insertParsedJob,
   listAllJobs,
   listApplicationsDetailed,
   listNotifications,
@@ -49,18 +72,6 @@ import {
 export interface BuildAppOptions {
   dbPath?: string;
 }
-
-const DEFAULT_FALLBACK_ORIGIN = {
-  id: 'loc-victory',
-  label: 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)',
-  addressText: 'อนุสาวรีย์ชัยสมรภูมิ',
-  district: 'ราชเทวี',
-  province: 'กรุงเทพมหานคร',
-  latitude: 13.7628,
-  longitude: 100.5371,
-  geocodeConfidence: 'exact' as const,
-  nearestStationCode: 'BTS-N3',
-};
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const defaultDbPath = process.env.ROUTEMIND_DB_PATH
@@ -79,7 +90,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   seedDatabase(db);
 
   const app = Fastify({ logger: false });
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: true, credentials: true });
+
+  app.addHook('preHandler', async (req, reply) => {
+    const publicPath =
+      req.url === '/api/health' || req.url.startsWith('/api/auth/google');
+    if (publicPath || !googleOAuthConfigured() || getGoogleSession(req.headers.cookie)) return;
+    return reply.status(401).send({ error: 'กรุณาเข้าสู่ระบบ Google ก่อนใช้งานข้อมูลส่วนตัว' });
+  });
 
   // Allow empty JSON body (e.g. POST /api/agent/discover with Content-Type: application/json and '')
   app.removeContentTypeParser('application/json');
@@ -109,13 +127,27 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     });
   });
 
-  // Optional background AI Agent discovery interval when AGENT_SCAN_INTERVAL_MINUTES is set
+  // Refresh the authorized live feed every few minutes; the UI always shows its last sync time.
   let agentTimer: ReturnType<typeof setInterval> | null = null;
-  const intervalMin = Number(process.env.AGENT_SCAN_INTERVAL_MINUTES ?? 0);
-  if (Number.isFinite(intervalMin) && intervalMin > 0 && dbPath !== ':memory:') {
-    agentTimer = setInterval(() => {
+  const requestedInterval = Number(
+    process.env.FEED_SYNC_INTERVAL_MINUTES ?? process.env.AGENT_SCAN_INTERVAL_MINUTES ?? 5
+  );
+  const intervalMin = Number.isFinite(requestedInterval) ? Math.max(0, requestedInterval) : 5;
+  if (
+    process.env.AUTHORIZED_JOB_FEED_URL?.trim() &&
+    Number.isFinite(intervalMin) &&
+    intervalMin > 0 &&
+    dbPath !== ':memory:'
+  ) {
+    const runScheduledSync = () => {
       void runAgentDiscoveryScan(db).catch(() => {});
+    };
+    const startupSync = setTimeout(runScheduledSync, 0);
+    startupSync.unref?.();
+    agentTimer = setInterval(() => {
+      runScheduledSync();
     }, intervalMin * 60 * 1000);
+    agentTimer.unref?.();
   }
 
   app.addHook('onClose', async () => {
@@ -127,21 +159,29 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return {
       ai: process.env.GEMINI_API_KEY?.trim() ? 'gemini_structured' : 'thai_nlp_heuristic',
       maps: process.env.GOOGLE_MAPS_API_KEY?.trim()
-        ? 'google_routes_api'
-        : 'bangkok_transit_engine',
+        ? 'google_geocoding'
+        : 'station_catalog',
       database: 'sqlite_local',
     };
   }
 
-  async function computeEvaluationsForCurrentUser(overrideFilters?: SearchFilterCriteria) {
-    const user = getUserProfile(db);
-    const pref = getUserPreferences(db);
+  function activeUserId(req: { headers: { cookie?: string } }): string {
+    const session = getGoogleSession(req.headers.cookie);
+    return session ? ensureGoogleUser(db, session).id : 'user-default';
+  }
+
+  async function computeEvaluationsForCurrentUser(
+    overrideFilters?: SearchFilterCriteria,
+    userId = 'user-default'
+  ) {
+    const user = getUserProfile(db, userId);
+    const pref = getUserPreferences(db, getUserPreferenceId(db, userId));
     const jobs = listAllJobs(db);
     const sourceScores = getSourceReliabilityMap(db);
-    const savedIds = getSavedJobIds(db);
-    const appMap = getApplicationStatusMap(db);
+    const savedIds = getSavedJobIds(db, userId);
+    const appMap = getApplicationStatusMap(db, userId);
 
-    const origin = user.homeLocation ?? DEFAULT_FALLBACK_ORIGIN;
+    const origin = user.homeLocation;
 
     const filters: SearchFilterCriteria = overrideFilters ?? {
       employmentTypes: pref.employmentTypes,
@@ -171,22 +211,77 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     timestamp: new Date().toISOString(),
   }));
 
+  app.get('/api/auth/google/status', async (req) => {
+    const session = getGoogleSession(req.headers.cookie);
+    return {
+      oauthConfigured: googleOAuthConfigured(),
+      signedIn: Boolean(session),
+      calendarConnected: Boolean(session),
+      email: session?.email ?? null,
+      displayName: session?.name ?? null,
+    };
+  });
+
+  app.get('/api/auth/google', async (req, reply) => {
+    if (!googleOAuthConfigured()) {
+      return reply.status(503).send({ error: 'ยังไม่ได้ตั้งค่า Google OAuth' });
+    }
+    const state = makeGoogleOAuthState();
+    reply.header('Set-Cookie', googleStateCookie(state, isGoogleOAuthSecure(req.protocol)));
+    return reply.redirect(googleAuthorizationUrl(state));
+  });
+
+  app.get('/api/auth/google/callback', async (req, reply) => {
+    const query = (req.query ?? {}) as { code?: string; state?: string; error?: string };
+    const secure = isGoogleOAuthSecure(req.protocol);
+    const frontendUrl = process.env.WEB_APP_URL?.trim() || 'http://localhost:5173/';
+    if (query.error || !query.code || !query.state || !googleOAuthConfigured()) {
+      reply.header('Set-Cookie', [clearGoogleStateCookie(secure), clearGoogleSessionCookie(secure)]);
+      return reply.redirect(`${frontendUrl}?googleAuth=failed`);
+    }
+    if (!matchesGoogleOAuthState(req.headers.cookie, query.state)) {
+      reply.header('Set-Cookie', clearGoogleStateCookie(secure));
+      return reply.status(400).send({ error: 'Google OAuth state ไม่ตรงกัน กรุณาเริ่มเชื่อมต่อใหม่' });
+    }
+    try {
+      const session = await exchangeGoogleCode(query.code);
+      ensureGoogleUser(db, session);
+      reply.header('Set-Cookie', [
+        googleSessionCookie(session, secure),
+        clearGoogleStateCookie(secure),
+      ]);
+      return reply.redirect(`${frontendUrl}?googleAuth=connected`);
+    } catch {
+      reply.header('Set-Cookie', clearGoogleStateCookie(secure));
+      return reply.redirect(`${frontendUrl}?googleAuth=failed`);
+    }
+  });
+
+  app.post('/api/auth/google/logout', async (req, reply) => {
+    reply.header('Set-Cookie', clearGoogleSessionCookie(isGoogleOAuthSecure(req.protocol)));
+    return { signedIn: false };
+  });
+
   app.get('/api/stations', async () => ({
     stations: BANGKOK_STATIONS,
   }));
 
-  app.get('/api/user', async () => ({
-    user: getUserProfile(db),
-    preferences: getUserPreferences(db),
-  }));
+  app.get('/api/user', async (req) => {
+    const userId = activeUserId(req);
+    return {
+      user: getUserProfile(db, userId),
+      preferences: getUserPreferences(db, getUserPreferenceId(db, userId)),
+    };
+  });
 
   app.put('/api/user/location', async (req) => {
     const body = UpdateUserLocationSchema.parse(req.body ?? {});
-    const user = updateUserLocation(db, body);
+    const user = updateUserLocation(db, body, activeUserId(req));
     return { user };
   });
 
   app.put('/api/user/preferences', async (req) => {
+    const userId = activeUserId(req);
     const patch = (req.body ?? {}) as Partial<{
       profileName: string;
       employmentTypes: EmploymentType[];
@@ -198,12 +293,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       keywords: string[];
       autoAlertEnabled: boolean;
     }>;
-    const preferences = updateUserPreferences(db, patch);
+    const preferences = updateUserPreferences(db, patch, getUserPreferenceId(db, userId));
     return { preferences };
   });
 
-  app.get('/api/dashboard', async () => {
-    const { results, user, pref } = await computeEvaluationsForCurrentUser();
+  app.get('/api/dashboard', async (req) => {
+    const userId = activeUserId(req);
+    const { results, user, pref } = await computeEvaluationsForCurrentUser(undefined, userId);
 
     // Populate job_scores & routes tables on initial read if empty
     const existingScores = (
@@ -251,9 +347,22 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       averageNetIncomeThb: avgNet,
       activeProviders: getActiveProviders(),
     };
+    const feedSync = db
+      .prepare('SELECT MAX(last_synced_at) AS last_synced_at FROM job_sources WHERE is_authorized_feed = 1')
+      .get() as { last_synced_at: string | null };
 
     return {
       summary,
+      jobFeed: {
+        configured: Boolean(
+          process.env.AUTHORIZED_JOB_FEED_URL?.trim() &&
+          isSafeExternalHttpUrl(process.env.AUTHORIZED_JOB_FEED_URL.trim()).valid
+        ),
+        lastSyncedAt: feedSync.last_synced_at,
+        syncIntervalMinutes: Number(
+          Number.isFinite(requestedInterval) ? Math.max(0, requestedInterval) : 5
+        ),
+      },
       user,
       preferences: pref,
       topRecommendations: results.filter((r) => r.job.scamRiskScore < 60).slice(0, 6),
@@ -263,7 +372,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.get('/api/jobs', async (req) => {
     const q = (req.query ?? {}) as Record<string, string | undefined>;
-    const pref = getUserPreferences(db);
+    const userId = activeUserId(req);
+    const pref = getUserPreferences(db, getUserPreferenceId(db, userId));
 
     const parsedMinWage = q.minWageDaily !== undefined ? Number(q.minWageDaily) : NaN;
     const parsedMaxDist = q.maxDistanceKm !== undefined ? Number(q.maxDistanceKm) : NaN;
@@ -294,7 +404,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       keywords: q.keyword ? [q.keyword.trim()].filter(Boolean) : [],
     };
 
-    const { results, origin } = await computeEvaluationsForCurrentUser(filters);
+    const { results, origin } = await computeEvaluationsForCurrentUser(filters, userId);
     return { origin, filters, results };
   });
 
@@ -302,7 +412,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const body = (req.body ?? {}) as { query?: unknown };
     const query = typeof body.query === 'string' ? body.query.trim() : '';
     const parsedFilters = parseNaturalLanguageQuery(query);
-    const { results, origin } = await computeEvaluationsForCurrentUser(parsedFilters);
+    const { results, origin } = await computeEvaluationsForCurrentUser(parsedFilters, activeUserId(req));
     return {
       query,
       origin,
@@ -313,7 +423,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.get('/api/jobs/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { results } = await computeEvaluationsForCurrentUser();
+    const { results } = await computeEvaluationsForCurrentUser(undefined, activeUserId(req));
     const found = results.find((r) => r.job.id === id);
     if (!found) {
       return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
@@ -327,10 +437,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (!job) {
       return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
     }
-    const user = getUserProfile(db);
-    const origin = user.homeLocation ?? DEFAULT_FALLBACK_ORIGIN;
+    const user = getUserProfile(db, activeUserId(req));
+    const origin = user.homeLocation;
 
-    if (job.employmentType === 'online') {
+    if (job.employmentType === 'online' && origin) {
       return {
         job,
         origin,
@@ -339,12 +449,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       };
     }
 
-    if (!job.location) {
+    if (!origin || !job.location) {
       return {
         job,
         origin,
         routePlan: null,
         locationPendingReview: true,
+        reason: !origin ? 'origin_not_set' : 'job_location_unverified',
+      };
+    }
+
+    if (!origin.nearestStationCode || !job.location.nearestStationCode) {
+      return {
+        job,
+        origin,
+        routePlan: null,
+        locationPendingReview: true,
+        reason: 'station_unavailable',
       };
     }
 
@@ -352,120 +473,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return { job, origin, routePlan, locationPendingReview: false };
   });
 
-  app.post('/api/jobs/parse-preview', async (req) => {
-    const input = IngestJobInputSchema.parse(req.body ?? {});
-    let combinedText = input.rawText.trim();
-    let hints: { titleHint?: string | null; companyHint?: string | null } = {};
-    let platformWarning: string | null = null;
+  app.post('/api/jobs/parse-preview', async (_req, reply) =>
+    reply.status(410).send({ error: 'ประกาศงานอ่านจากฟีดสดที่ได้รับอนุญาตเท่านั้น' })
+  );
 
-    if (input.sourceUrl) {
-      const fetched = await fetchJobTextFromUrl(input.sourceUrl);
-      platformWarning = fetched.platformWarning;
-      if (fetched.extracted) {
-        hints = fetched.extracted;
-        if (!combinedText) {
-          combinedText = fetched.extracted.combinedText;
-        }
-      }
-    }
-
-    const parsed = await parseJobPosting(combinedText, hints);
-    const existing = listAllJobs(db);
-    const duplicateCheck = checkDuplicateJob(
-      {
-        sourceUrl: input.sourceUrl,
-        title: parsed.title,
-        companyName: parsed.companyName,
-        locationText: parsed.locationText,
-        wageAmount: parsed.wageAmount,
-        rawText: combinedText,
-      },
-      existing
-    );
-
-    return {
-      parsed,
-      duplicateCheck,
-      platformWarning,
-    };
-  });
-
-  app.post('/api/jobs/ingest', async (req, reply) => {
-    const input = IngestJobInputSchema.parse(req.body ?? {});
-    let combinedText = input.rawText.trim();
-    let hints: { titleHint?: string | null; companyHint?: string | null } = {};
-    let platformWarning: string | null = null;
-
-    if (input.sourceUrl && !combinedText) {
-      const fetched = await fetchJobTextFromUrl(input.sourceUrl);
-      platformWarning = fetched.platformWarning;
-      if (fetched.extracted?.combinedText) {
-        hints = fetched.extracted;
-        combinedText = fetched.extracted.combinedText;
-      }
-    }
-
-    if (!combinedText) {
-      return reply.status(400).send({
-        error:
-          platformWarning ??
-          'กรุณาระบุข้อความประกาศงานหรือ URL ที่สามารถอ่านข้อมูลสาธารณะได้',
-      });
-    }
-
-    const fullTextHash = crypto.createHash('sha256').update(combinedText).digest('hex').slice(0, 32);
-    const effectiveUrl =
-      input.sourceUrl?.trim() ||
-      `https://submitted.routemind.ai/text/${fullTextHash}`;
-
-    const parsed = await parseJobPosting(combinedText, hints);
-    const existing = listAllJobs(db);
-    const dup = checkDuplicateJob(
-      {
-        sourceUrl: effectiveUrl,
-        title: parsed.title,
-        companyName: parsed.companyName,
-        locationText: parsed.locationText,
-        wageAmount: parsed.wageAmount,
-        rawText: combinedText,
-      },
-      existing
-    );
-
-    if (dup.isDuplicate) {
-      return reply.status(409).send({
-        isDuplicate: true,
-        duplicateOfJobId: dup.duplicateOfJobId,
-        similarity: dup.similarity,
-        reason: dup.reason,
-      });
-    }
-
-    const inserted = insertParsedJob(db, {
-      parsed,
-      rawText: combinedText,
-      sourceUrl: effectiveUrl,
-      sourceType: input.sourceType,
-    });
-
-    // Evaluate against full pool so totalWeightedScore is 100% consistent with /api/dashboard
-    const { results, user, pref } = await computeEvaluationsForCurrentUser();
-    const evaluation = results.find((r) => r.job.id === inserted.id)!;
-
-    persistRouteAndScore(db, evaluation, user.id, pref.id);
-
-    let notificationCreated = false;
-    if (pref.autoAlertEnabled && evaluation.matchPassed) {
-      createNotificationForMatch(db, evaluation, user.id, pref.id);
-      notificationCreated = true;
-    }
-
-    return reply.status(201).send({
-      evaluation,
-      notificationCreated,
-      platformWarning,
-    });
-  });
+  app.post('/api/jobs/ingest', async (_req, reply) =>
+    reply.status(410).send({ error: 'เพิ่มประกาศด้วยตนเองถูกปิดไว้ ระบบใช้ข้อมูลจากฟีดสดเท่านั้น' })
+  );
 
   app.post('/api/jobs/:id/save', async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -473,13 +487,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
     }
     const body = (req.body ?? {}) as { notes?: string };
-    return toggleSavedJob(db, id, typeof body.notes === 'string' ? body.notes : '');
+    return toggleSavedJob(db, id, typeof body.notes === 'string' ? body.notes : '', activeUserId(req));
   });
 
-  app.get('/api/tracker', async () => {
-    const { results } = await computeEvaluationsForCurrentUser();
+  app.get('/api/tracker', async (req) => {
+    const userId = activeUserId(req);
+    const { results } = await computeEvaluationsForCurrentUser(undefined, userId);
     const savedJobs = results.filter((r) => r.isSaved);
-    const applications = listApplicationsDetailed(db);
+    const applications = listApplicationsDetailed(db, userId);
     return { savedJobs, applications };
   });
 
@@ -489,23 +504,122 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       return reply.status(404).send({ error: 'ไม่พบประกาศงานที่ระบุ' });
     }
     const body = UpdateApplicationSchema.parse(req.body ?? {});
-    const application = upsertApplication(db, id, body);
+    const application = upsertApplication(db, id, body, activeUserId(req));
     return { application };
   });
 
-  app.get('/api/notifications', async () => {
-    const notifications = listNotifications(db);
+  app.get('/api/notifications', async (req) => {
+    const notifications = listNotifications(db, activeUserId(req));
     const unreadCount = notifications.filter((n) => !n.isRead).length;
     return { notifications, unreadCount };
   });
 
-  app.post('/api/notifications/read-all', async () => {
-    const unreadCount = markAllNotificationsRead(db);
+  app.post('/api/notifications/read-all', async (req) => {
+    const unreadCount = markAllNotificationsRead(db, activeUserId(req));
     return { unreadCount };
   });
 
-  app.post('/api/agent/discover', async () => {
-    return runAgentDiscoveryScan(db);
+  app.post('/api/agent/discover', async (req) => {
+    return runAgentDiscoveryScan(db, activeUserId(req));
+  });
+
+  app.get('/api/calendar/events', async (req) => ({
+    events: listCalendarEvents(db, activeUserId(req)),
+  }));
+
+  app.post('/api/calendar/events', async (req, reply) => {
+    const body = (req.body ?? {}) as Partial<CreateCalendarEventInput>;
+    const eventType = body.eventType ?? 'work_shift';
+    if (
+      !body.title?.trim() ||
+      !body.workDate ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(body.workDate) ||
+      !body.startTime ||
+      !/^\d{2}:\d{2}$/.test(body.startTime) ||
+      !body.endTime ||
+      !/^\d{2}:\d{2}$/.test(body.endTime) ||
+      !['work_shift', 'interview', 'reminder'].includes(eventType)
+    ) {
+      return reply.status(400).send({ error: 'กรุณาระบุชื่องาน วันที่ และเวลาให้ถูกต้อง' });
+    }
+    const dateValid = new Date(`${body.workDate}T12:00:00+07:00`);
+    const start = new Date(`${body.workDate}T${body.startTime}:00+07:00`);
+    const end = new Date(`${body.workDate}T${body.endTime}:00+07:00`);
+    if (
+      Number.isNaN(dateValid.getTime()) ||
+      dateValid.toISOString().slice(0, 10) !== body.workDate ||
+      Number.isNaN(start.getTime()) ||
+      Number.isNaN(end.getTime()) ||
+      end <= start
+    ) {
+      return reply.status(400).send({ error: 'วันที่หรือช่วงเวลาไม่ถูกต้อง' });
+    }
+    if (body.jobId && !getJobById(db, body.jobId)) {
+      return reply.status(404).send({ error: 'ไม่พบประกาศงานที่เลือก' });
+    }
+
+    const input: CreateCalendarEventInput = {
+      jobId: body.jobId ?? null,
+      title: body.title.trim(),
+      eventType,
+      workDate: body.workDate,
+      startTime: body.startTime,
+      endTime: body.endTime,
+      locationText: body.locationText?.trim() ?? '',
+      notes: body.notes?.trim() ?? '',
+    };
+    const session = getGoogleSession(req.headers.cookie);
+    let googleEventId: string | null = null;
+    if (session) {
+      try {
+        googleEventId = await insertGoogleCalendarEvent(session, {
+          ...input,
+          locationText: input.locationText ?? '',
+          notes: input.notes ?? '',
+        });
+      } catch (error) {
+        return reply.status(502).send({
+          error: error instanceof Error ? error.message : 'เพิ่มกิจกรรมลง Google Calendar ไม่สำเร็จ',
+        });
+      }
+    }
+    const event = createCalendarEvent(db, input, activeUserId(req), googleEventId);
+    return reply.status(201).send({
+      event,
+      calendarProvider: googleEventId ? 'google_calendar' : 'template',
+    });
+  });
+
+  app.get('/api/calendar/events/:id/ics', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const userId = activeUserId(req);
+    const event = getCalendarEvent(db, id, userId);
+    if (!event) return reply.status(404).send({ error: 'ไม่พบวันทำงานที่ระบุ' });
+    reply.header('Content-Type', 'text/calendar; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="routemind-${event.workDate}.ics"`);
+    return calendarEventToIcs(event);
+  });
+
+  app.delete('/api/calendar/events/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const userId = activeUserId(req);
+    const event = getCalendarEvent(db, id, userId);
+    if (!event) return reply.status(404).send({ error: 'ไม่พบวันทำงานที่ระบุ' });
+    if (event.googleEventId) {
+      const session = getGoogleSession(req.headers.cookie);
+      if (!session) {
+        return reply.status(401).send({ error: 'กรุณาเชื่อม Google Calendar อีกครั้งก่อนลบกิจกรรม' });
+      }
+      try {
+        await deleteGoogleCalendarEvent(session, event.googleEventId);
+      } catch (error) {
+        return reply.status(502).send({
+          error: error instanceof Error ? error.message : 'ลบกิจกรรมจาก Google Calendar ไม่สำเร็จ',
+        });
+      }
+    }
+    removeCalendarEvent(db, id, userId);
+    return { deleted: true };
   });
 
   return app;

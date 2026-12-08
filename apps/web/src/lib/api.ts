@@ -1,14 +1,13 @@
 import type {
   ApplicationStatus,
+  CalendarEventRecord,
   DashboardSummary,
   EmploymentType,
   JobEvaluationResult,
   JobRecord,
   LocationPoint,
   NotificationRecord,
-  ParsedJobDraft,
   RoutePlanResult,
-  SourceType,
   TransportMode,
   UserPreferenceRecord,
   UserProfileRecord,
@@ -28,6 +27,7 @@ export interface TransitStationDto {
 
 export interface DashboardResponse {
   summary: DashboardSummary;
+  jobFeed: { configured: boolean; lastSyncedAt: string | null; syncIntervalMinutes: number };
   user: UserProfileRecord;
   preferences: UserPreferenceRecord;
   topRecommendations: JobEvaluationResult[];
@@ -45,6 +45,9 @@ export interface SearchFilterState {
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
+export const googleSignInUrl = `${API_BASE}/api/auth/google`;
+export const calendarIcsUrl = (eventId: string) =>
+  `${API_BASE}/api/calendar/events/${encodeURIComponent(eventId)}/ics`;
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
@@ -56,6 +59,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
   const res = await fetch(`${API_BASE}${url}`, {
     ...init,
+    credentials: 'include',
     headers,
   });
   const data = await res.json();
@@ -98,7 +102,7 @@ export const api = {
     qs.set('mode', params.mode || 'all');
     if (params.keyword) qs.set('keyword', params.keyword);
     return requestJson<{
-      origin: LocationPoint;
+      origin: LocationPoint | null;
       filters: SearchFilterState;
       results: JobEvaluationResult[];
     }>(`/api/jobs?${qs.toString()}`);
@@ -107,7 +111,7 @@ export const api = {
   naturalSearch: (query: string) =>
     requestJson<{
       query: string;
-      origin: LocationPoint;
+      origin: LocationPoint | null;
       parsedFilters: SearchFilterState;
       results: JobEvaluationResult[];
     }>('/api/search/natural', {
@@ -118,35 +122,11 @@ export const api = {
   getJobRoutes: (jobId: string) =>
     requestJson<{
       job: JobRecord;
-      origin: LocationPoint;
+      origin: LocationPoint | null;
       routePlan: RoutePlanResult | null;
       locationPendingReview?: boolean;
+      reason?: 'origin_not_set' | 'job_location_unverified' | 'station_unavailable';
     }>(`/api/jobs/${encodeURIComponent(jobId)}/routes`),
-
-  previewParseJob: (input: { rawText: string; sourceUrl?: string; sourceType?: SourceType }) =>
-    requestJson<{
-      parsed: ParsedJobDraft;
-      duplicateCheck: {
-        isDuplicate: boolean;
-        duplicateOfJobId: string | null;
-        similarity: number;
-        reason: string | null;
-      };
-      platformWarning: string | null;
-    }>('/api/jobs/parse-preview', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
-
-  ingestJob: (input: { rawText: string; sourceUrl?: string; sourceType?: SourceType }) =>
-    requestJson<{
-      evaluation: JobEvaluationResult;
-      notificationCreated: boolean;
-      platformWarning: string | null;
-    }>('/api/jobs/ingest', {
-      method: 'POST',
-      body: JSON.stringify({ ...input, saveToDatabase: true }),
-    }),
 
   toggleSaveJob: (jobId: string, notes = '') =>
     requestJson<{ saved: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}/save`, {
@@ -217,5 +197,41 @@ export const api = {
       skippedDuplicates: number;
       notificationsCreated: number;
       newJobIds: string[];
+      feedConfigured: boolean;
+      message: string;
     }>('/api/agent/discover', { method: 'POST' }),
+
+  getGoogleAuthStatus: () =>
+    requestJson<{
+      oauthConfigured: boolean;
+      signedIn: boolean;
+      calendarConnected: boolean;
+      email: string | null;
+      displayName: string | null;
+    }>('/api/auth/google/status'),
+
+  signOutGoogle: () =>
+    requestJson<{ signedIn: boolean }>('/api/auth/google/logout', { method: 'POST' }),
+
+  getCalendarEvents: () => requestJson<{ events: CalendarEventRecord[] }>('/api/calendar/events'),
+
+  createCalendarEvent: (input: {
+    jobId?: string | null;
+    title: string;
+    eventType: CalendarEventRecord['eventType'];
+    workDate: string;
+    startTime: string;
+    endTime: string;
+    locationText?: string;
+    notes?: string;
+  }) =>
+    requestJson<{
+      event: CalendarEventRecord;
+      calendarProvider: 'google_calendar' | 'template';
+    }>('/api/calendar/events', { method: 'POST', body: JSON.stringify(input) }),
+
+  deleteCalendarEvent: (eventId: string) =>
+    requestJson<{ deleted: boolean }>(`/api/calendar/events/${encodeURIComponent(eventId)}`, {
+      method: 'DELETE',
+    }),
 };

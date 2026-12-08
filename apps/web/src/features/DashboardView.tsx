@@ -1,393 +1,192 @@
 import React from 'react';
-import {
-  ArrowRight,
-  BellRing,
-  BookmarkCheck,
-  Bot,
-  Briefcase,
-  CheckCircle,
-  Clock,
-  ExternalLink,
-  RefreshCw,
-  Send,
-  Sparkles,
-  Wallet,
-} from 'lucide-react';
-import type { DashboardSummary, JobEvaluationResult } from '@routemind/shared';
-import {
-  EmploymentBadge,
-  EmptyFieldTag,
-  ScorePill,
-  TransitBadge,
-  VerificationBadge,
-} from '../components/TransitBadge';
+import { ArrowRight, CalendarDays, ExternalLink, MapPinned, Plus, RefreshCw } from 'lucide-react';
+import type { JobEvaluationResult } from '@routemind/shared';
+import type { DashboardResponse } from '../lib/api';
+
+function displayDate(value: string | null | undefined): string {
+  if (!value) return 'วันที่ประกาศไม่ระบุ';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'วันที่ประกาศไม่ระบุ';
+  return new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium' }).format(date);
+}
+
+function sourceHref(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.hostname.endsWith('.invalid')) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function Metric({ label, value, detail }: { label: string; value: string | number; detail: string }) {
+  return (
+    <div className="border-l-2 border-line pl-4 first:border-0 first:pl-0">
+      <p className="text-sm text-fg-muted">{label}</p>
+      <p className="mt-1 font-heading text-2xl font-semibold tabular-nums text-fg">{value}</p>
+      <p className="mt-1 text-xs text-fg-muted">{detail}</p>
+    </div>
+  );
+}
 
 export function DashboardView({
   summary,
   topRecommendations,
+  jobFeed,
   onOpenJobDetail,
   onOpenRouteCompare,
   onRunAgentScan,
   isRunningAgent,
   onNavigateTab,
 }: {
-  summary: DashboardSummary;
+  summary: DashboardResponse['summary'];
   topRecommendations: JobEvaluationResult[];
+  jobFeed: DashboardResponse['jobFeed'];
   onOpenJobDetail: (jobId: string) => void;
   onOpenRouteCompare: (jobId: string) => void;
-  onRunAgentScan: () => Promise<void>;
+  onRunAgentScan: () => void;
   isRunningAgent: boolean;
-  onNavigateTab: (tab: 'search' | 'ingest' | 'tracker') => void;
+  onNavigateTab: (tab: 'ingest' | 'tracker') => void;
 }) {
-  const maxWageInChart = Math.max(
-    650,
-    ...topRecommendations.map((r) => r.job.normalizedDailyWage ?? 0)
-  );
+  const hasFeed = jobFeed.configured;
+  const lastSynced = jobFeed.lastSyncedAt
+    ? new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(jobFeed.lastSyncedAt))
+    : null;
 
   return (
-    <div className="space-y-6">
-      {/* Personal AI Agent Status & Action Strip */}
-      <section
-        aria-label="สถานะ Personal AI Job Agent"
-        className="flex flex-col justify-between gap-4 rounded-2xl border border-line bg-card p-5 shadow-sm lg:flex-row lg:items-center"
-      >
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-ink">
-              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-              Personal AI Job Agent พร้อมทำงาน
-            </span>
-            <span className="rounded-md border border-line bg-well px-2 py-0.5 text-xs font-medium text-fg">
-              AI: {summary.activeProviders.ai === 'gemini_structured' ? 'Gemini Structured API' : 'Thai NLP Engine'}
-            </span>
-            <span className="rounded-md border border-line bg-well px-2 py-0.5 text-xs font-medium text-fg">
-              Routes: {summary.activeProviders.maps === 'google_routes_api' ? 'Google Routes API' : 'Bangkok Transit Graph'}
-            </span>
-            <span className="rounded-md border border-line bg-well px-2 py-0.5 text-xs font-medium text-fg">
-              DB: {summary.activeProviders.database === 'postgres_configured' ? 'Supabase PostGIS' : 'SQLite 11-Table Local'}
-            </span>
-          </div>
-          <h2 className="font-heading text-lg font-bold text-fg">
-            วิเคราะห์ความคุ้มค่าจากรายได้สุทธิหลังหักค่าเดินทาง ไม่ใช่แค่ค่าแรงหน้าประกาศ
+    <div className="space-y-8">
+      <section className="grid gap-6 border-b border-line pb-7 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+        <div className="max-w-2xl">
+          <p className="text-sm font-medium text-accent">งานและการเดินทางในกรุงเทพฯ</p>
+          <h2 className="mt-2 font-heading text-3xl font-medium leading-tight text-fg">
+            เลือกงานจากประกาศต้นทางและเส้นทางที่พอคำนวณได้
           </h2>
-          <p className="text-sm text-fg-muted">
-            เปรียบเทียบ BTS, MRT, รถเมล์, Grab และเดินเท้า พร้อมตรวจสอบประกาศซ้ำและความเสี่ยงมิจฉาชีพโดยอัตโนมัติ
+          <p className="mt-3 text-sm leading-6 text-fg-muted">
+            วันที่ประกาศและแหล่งที่มาจะแสดงตามข้อมูลที่ได้รับ ส่วนเวลาและค่าโดยสารรถไฟฟ้าเป็นค่าประมาณ
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={isRunningAgent}
-            onClick={onRunAgentScan}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-success px-4 py-2.5 text-sm font-semibold text-ink transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${isRunningAgent ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{isRunningAgent ? 'กำลังสแกนแหล่งงาน...' : 'รัน AI Agent ดึงงานใหม่'}</span>
-          </button>
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => onNavigateTab('ingest')}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border-2 border-accent bg-card px-4 py-2 text-sm font-semibold text-accent transition-colors duration-200 hover:bg-well"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-ink transition-colors hover:bg-accent/90"
           >
-            <span>เพิ่ม URL / ข้อความประกาศ</span>
+            <Plus className="h-4 w-4" aria-hidden="true" /> ตั้งค่าแหล่งงาน
           </button>
-        </div>
-      </section>
-
-      {/* KPI Cards (README §7.1) */}
-      <section aria-label="ตัวชี้วัดภาพรวม" className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-xl border border-line bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-semibold">งานที่ค้นพบทั้งหมด</span>
-            <Briefcase className="h-4 w-4 text-accent" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-fg">
-            {summary.totalJobs}
-          </p>
-          <p className="mt-0.5 text-xs text-fg-muted">ประกาศในฐานข้อมูล</p>
-        </div>
-
-        <div className="rounded-xl border border-line bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-semibold">ตรงเงื่อนไขความคุ้มค่า</span>
-            <CheckCircle className="h-4 w-4 text-success" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-success">
-            {summary.matchedJobs}
-          </p>
-          <p className="mt-0.5 text-xs text-fg-muted">ผ่านเกณฑ์ระยะทางและเวลา</p>
-        </div>
-
-        <div className="rounded-xl border border-line bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-semibold">รายได้สุทธิเฉลี่ย</span>
-            <Wallet className="h-4 w-4 text-accent" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-fg">
-            ฿{summary.averageNetIncomeThb.toLocaleString()}
-          </p>
-          <p className="mt-0.5 text-xs text-fg-muted">ต่อวัน (หักค่าเดินทางไป-กลับ)</p>
-        </div>
-
-        <div
-          onClick={() => onNavigateTab('tracker')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onNavigateTab('tracker');
-            }
-          }}
-          className="cursor-pointer rounded-xl border border-line bg-card p-4 shadow-sm transition-colors hover:bg-well"
-        >
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-semibold">บันทึก / สมัครแล้ว</span>
-            <BookmarkCheck className="h-4 w-4 text-accent" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-fg">
-            {summary.savedJobs} / {summary.appliedJobs}
-          </p>
-          <p className="mt-0.5 text-xs text-accent">คลิกเปิดกระดานติดตาม</p>
-        </div>
-
-        <div
-          onClick={() => onNavigateTab('tracker')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onNavigateTab('tracker');
-            }
-          }}
-          className="col-span-2 cursor-pointer rounded-xl border border-line bg-card p-4 shadow-sm transition-colors hover:bg-well sm:col-span-1"
-        >
-          <div className="flex items-center justify-between text-fg-muted">
-            <span className="text-xs font-semibold">แจ้งเตือนงานใหม่</span>
-            <BellRing className="h-4 w-4 text-warn" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-heading text-2xl font-bold tabular-nums text-fg">
-            {summary.unreadNotifications}
-          </p>
-          <p className="mt-0.5 text-xs text-fg-muted">รายการยังไม่อ่าน</p>
-        </div>
-      </section>
-
-      {/* Net Income vs Travel Cost Horizontal Bar Comparison (UI Pro Max Chart A11y Compliant) */}
-      <section className="rounded-2xl border border-line bg-card p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-heading text-base font-bold text-fg">
-              เปรียบเทียบรายได้สุทธิ vs ค่าเดินทางไป-กลับ (6 อันดับสูงสุด)
-            </h3>
-            <p className="text-xs text-fg-muted">
-              สูตร: Net Income = Wage - Round-Trip Travel Cost | Effective Hourly = Net Income / (Working Hours + Travel Hours)
-            </p>
-          </div>
-          <div className="flex items-center gap-4 text-xs font-semibold">
-            <span className="inline-flex items-center gap-1.5 text-success">
-              <span className="inline-block h-3 w-3 rounded-sm bg-success" /> รายได้สุทธิคงเหลือ
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-warn">
-              <span className="inline-block h-3 w-3 rounded-sm bg-warn" /> ค่าเดินทางไป-กลับ
-            </span>
-          </div>
-        </div>
-
-        <div className="mt-4 space-y-3">
-          {topRecommendations.map((item) => {
-            const wage = item.job.normalizedDailyWage ?? 0;
-            const net = Math.max(0, item.netIncomeDailyThb ?? 0);
-            const cost = item.bestRouteOption?.fareRoundTripThb ?? 0;
-            const netPct = Math.min(100, Math.round((net / maxWageInChart) * 100));
-            const costPct = Math.min(100 - netPct, Math.round((cost / maxWageInChart) * 100));
-
-            return (
-              <div
-                key={item.job.id}
-                onClick={() => onOpenJobDetail(item.job.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenJobDetail(item.job.id);
-                  }
-                }}
-                className="cursor-pointer rounded-xl border border-line p-3 transition-colors hover:border-accent hover:bg-well/60"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <div className="flex items-center gap-2 font-semibold text-fg">
-                    <span>{item.job.title}</span>
-                    <span className="text-xs font-normal text-fg-muted">
-                      ({item.job.locationText ?? 'กรุงเทพฯ'})
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-                    <span className="font-semibold text-success">
-                      สุทธิ: {item.netIncomeDailyThb !== null ? `฿${item.netIncomeDailyThb.toLocaleString()}` : 'รอตรวจสอบ'}
-                    </span>
-                    <span className="text-warn">ค่าเดินทางไป-กลับ: ฿{cost}</span>
-                    {item.effectiveHourlyIncomeThb !== null && (
-                      <span className="font-medium text-accent">
-                        (฿{item.effectiveHourlyIncomeThb}/ชม.จริง)
-                      </span>
-                    )}
-                    <span className="font-heading font-bold text-fg">
-                      {Math.round(item.totalWeightedScore)} คะแนน
-                    </span>
-                  </div>
-                </div>
-                <div
-                  className="mt-2 flex h-3 w-full overflow-hidden rounded-full bg-well"
-                  aria-label={`รายได้สุทธิ ${net} บาท ค่าเดินทาง ${cost} บาท จากค่าแรงรวม ${wage} บาท`}
-                >
-                  <div
-                    style={{ width: `${netPct}%` }}
-                    className="bg-success transition-all duration-300"
-                  />
-                  <div
-                    style={{ width: `${costPct}%` }}
-                    className="bg-warn transition-all duration-300"
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* AI Recommendation Cards (README §7.5) */}
-      <section aria-label="งานที่ AI แนะนำ">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-accent" aria-hidden="true" />
-            <h3 className="font-heading text-lg font-bold text-fg">
-              งานที่ AI แนะนำตามความคุ้มค่าสูงสุดสำหรับคุณ
-            </h3>
-          </div>
           <button
             type="button"
-            onClick={() => onNavigateTab('search')}
-            className="inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-accent hover:underline"
+            onClick={onRunAgentScan}
+            disabled={!hasFeed || isRunningAgent}
+            title={hasFeed ? 'ตรวจฟีดงานที่ตั้งค่าไว้' : 'ยังไม่ได้ตั้งค่าแหล่งฟีดงาน'}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line px-4 text-sm font-medium text-fg transition-colors hover:bg-well disabled:cursor-not-allowed disabled:text-fg-muted"
           >
-            <span>ดูและกรองทั้งหมด</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <RefreshCw className={`h-4 w-4 ${isRunningAgent ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {isRunningAgent ? 'กำลังตรวจฟีด' : 'ตรวจฟีดงาน'}
           </button>
         </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {topRecommendations.map((item) => (
-            <article
-              key={item.job.id}
-              className="flex flex-col justify-between rounded-2xl border border-line bg-card p-5 shadow-sm transition-colors duration-200 hover:border-accent"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <EmploymentBadge type={item.job.employmentType} />
-                      <VerificationBadge
-                        status={item.job.verificationStatus}
-                        scamRiskScore={item.job.scamRiskScore}
-                      />
-                    </div>
-                    <h4 className="font-heading text-base font-bold text-fg">
-                      {item.job.title}
-                    </h4>
-                    <p className="text-xs font-medium text-fg-muted">
-                      {item.job.companyName ?? 'ไม่ระบุชื่อร้าน/บริษัท'} •{' '}
-                      {item.job.locationText ?? 'ไม่ระบุสถานที่'}
-                    </p>
-                  </div>
-                  <ScorePill score={item.totalWeightedScore} />
-                </div>
-
-                {/* Net Income & Travel Highlight Box */}
-                <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl bg-well p-3 tabular-nums">
-                  <div>
-                    <span className="text-[11px] font-semibold text-fg-muted">
-                      รายได้สุทธิ / วัน
-                    </span>
-                    <p className="font-heading text-lg font-bold text-success">
-                      {item.netIncomeDailyThb !== null ? (
-                        `฿${item.netIncomeDailyThb.toLocaleString()}`
-                      ) : (
-                        <EmptyFieldTag />
-                      )}
-                    </p>
-                    {item.effectiveHourlyIncomeThb !== null && (
-                      <span className="text-[11px] text-fg">
-                        ฿{item.effectiveHourlyIncomeThb}/ชม.จริง
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <span className="text-[11px] font-semibold text-fg-muted">
-                      วิธีเดินทางแนะนำ
-                    </span>
-                    <div className="mt-0.5">
-                      {item.bestRouteOption ? (
-                        <TransitBadge mode={item.bestRouteOption.mode} />
-                      ) : (
-                        <EmptyFieldTag text="ไม่มีข้อมูลเส้นทาง" />
-                      )}
-                    </div>
-                    {item.bestRouteOption && (
-                      <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-fg-muted">
-                        <Clock className="h-3 w-3" aria-hidden="true" />
-                        {item.bestRouteOption.durationOneWayMin} นาที (ไป-กลับ ฿
-                        {item.bestRouteOption.fareRoundTripThb})
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* AI Explanation */}
-                <p className="mt-3 rounded-lg border border-accent/20 bg-accent/10 p-2.5 text-xs leading-relaxed text-fg">
-                  <strong className="font-semibold">เหตุผลจาก AI:</strong>{' '}
-                  {item.aiRecommendationReason}
-                </p>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                <a
-                  href={item.job.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-fg-muted hover:text-accent hover:underline"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>ลิงก์ประกาศต้นฉบับ</span>
-                </a>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenRouteCompare(item.job.id)}
-                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-accent px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-well"
-                  >
-                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>เทียบ 5 เส้นทาง</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenJobDetail(item.job.id)}
-                    className="inline-flex min-h-[38px] cursor-pointer items-center rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-ink transition-opacity hover:opacity-90"
-                  >
-                    รายละเอียด
-                  </button>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
       </section>
+
+      <section aria-label="สถานะข้อมูลประกาศ" className="flex flex-col gap-3 border-b border-line pb-6 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-medium text-fg">{hasFeed ? 'เชื่อมต่อฟีดประกาศที่กำหนดไว้' : 'ยังไม่มีฟีดประกาศอัตโนมัติ'}</p>
+          <p className="mt-1 text-sm text-fg-muted">
+            {hasFeed
+              ? lastSynced ? `ตรวจฟีดล่าสุด ${lastSynced}` : 'ยังไม่มีประวัติการตรวจฟีด'
+              : 'กำหนดฟีด JSON ที่ได้รับอนุญาตในระบบเพื่อดึงประกาศอัตโนมัติ'}
+          </p>
+        </div>
+        <span className="text-xs text-fg-muted">ระบบไม่สร้างประกาศตัวอย่าง</span>
+      </section>
+
+      <section aria-label="สรุปงาน" className="grid grid-cols-2 gap-y-6 border-b border-line pb-6 sm:grid-cols-4 sm:gap-4">
+        <Metric label="ประกาศในระบบ" value={summary.totalJobs} detail="รายการที่นำเข้าจริง" />
+        <Metric label="ตรงกับเงื่อนไข" value={summary.matchedJobs} detail="คำนวณจากโปรไฟล์ปัจจุบัน" />
+        <Metric label="บันทึกไว้" value={summary.savedJobs} detail="งานที่คุณเลือกติดตาม" />
+        <Metric
+          label="รายได้สุทธิเฉลี่ย"
+          value={summary.averageNetIncomeThb > 0 ? `฿${summary.averageNetIncomeThb.toLocaleString('th-TH')}` : '—'}
+          detail="ประมาณการหลังหักค่าเดินทางไปกลับ"
+        />
+      </section>
+
+      <section className="space-y-4">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <h3 className="font-heading text-xl font-medium text-fg">งานที่น่าดู</h3>
+            <p className="mt-1 text-sm text-fg-muted">เรียงตามความเหมาะสมกับเงื่อนไขและการเดินทาง</p>
+          </div>
+          {topRecommendations.length > 0 && (
+            <button type="button" onClick={() => onNavigateTab('tracker')} className="inline-flex items-center gap-1 text-sm text-accent hover:underline">
+              งานที่บันทึกไว้ <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {topRecommendations.length === 0 ? (
+          <div className="border-y border-line py-10 text-center">
+            <p className="font-medium text-fg">ยังไม่มีประกาศงานในระบบ</p>
+            <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-fg-muted">
+              กำหนด URL ฟีด JSON ที่ได้รับอนุญาตในเซิร์ฟเวอร์ แล้วกดดึงฟีดเพื่อโหลดประกาศล่าสุด
+            </p>
+            <button type="button" onClick={() => onNavigateTab('ingest')} className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-4 text-sm font-medium text-fg hover:bg-well">
+              <Plus className="h-4 w-4" aria-hidden="true" /> ตั้งค่าแหล่งงาน
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-line border-y border-line">
+            {topRecommendations.map((evaluation) => {
+              const { job, bestRouteOption: route } = evaluation;
+              const href = sourceHref(job.sourceUrl);
+              return (
+                <article key={job.id} className="grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_220px] md:items-center">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+                      <span>{job.companyName || 'ไม่ระบุบริษัท'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{displayDate(job.postedAt)}</span>
+                      {job.verificationStatus === 'needs_review' && <span className="text-warn">ต้องตรวจสอบรายละเอียด</span>}
+                    </div>
+                    <h4 className="mt-1 font-heading text-lg font-medium text-fg">{job.title}</h4>
+                    <p className="mt-1 text-sm text-fg-muted">{job.locationText || 'ไม่ระบุสถานที่ทำงาน'}</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                      {job.normalizedDailyWage !== null ? (
+                        <span className="font-medium text-fg">฿{job.normalizedDailyWage.toLocaleString('th-TH')} / วัน</span>
+                      ) : <span className="text-fg-muted">ไม่ระบุค่าจ้าง</span>}
+                      <span className="inline-flex items-center gap-1.5 text-fg-muted">
+                        <MapPinned className="h-4 w-4" aria-hidden="true" />
+                        {route ? `${route.mode.toUpperCase()} · ประมาณ ${route.durationOneWayMin} นาที` : 'ยังคำนวณเส้นทางไม่ได้'}
+                      </span>
+                      {href ? (
+                        <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+                          ดูแหล่งประกาศ <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="text-fg-muted">ที่มา: {job.sourceName || 'ผู้ใช้เพิ่มเอง'}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 md:justify-end">
+                    <button type="button" onClick={() => onOpenJobDetail(job.id)} className="min-h-10 rounded-lg border border-line px-3.5 text-sm font-medium text-fg hover:bg-well">
+                      ดูรายละเอียด
+                    </button>
+                    {job.location?.nearestStationCode && job.location.geocodeConfidence !== 'unknown' && (
+                      <button type="button" onClick={() => onOpenRouteCompare(job.id)} className="min-h-10 rounded-lg bg-accent px-3.5 text-sm font-semibold text-ink hover:bg-accent/90">
+                        ดูเส้นทาง
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <p className="flex items-start gap-2 text-xs leading-5 text-fg-muted">
+        <CalendarDays className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        วันประกาศอ้างอิงจากประกาศต้นทางเมื่อมีข้อมูล ค่าเดินทางและรายได้สุทธิเป็นค่าประมาณ และอาจต่างจากการเดินทางจริง
+      </p>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import {
   round2,
 } from '@routemind/shared';
 import { calculateReliabilityScore } from '../ai-parser/parser.js';
-import { planMultiModalRoutes, planOnlineJobRoute } from '../routes/route-planner.js';
+import { planMultiModalRoutes } from '../routes/route-planner.js';
 
 export interface SearchFilterCriteria {
   employmentTypes: EmploymentType[];
@@ -133,7 +133,8 @@ export function parseNaturalLanguageQuery(query: string): SearchFilterCriteria {
 function selectPreferredRouteOption(
   plan: RoutePlanResult,
   preferredModes: TransportMode[]
-): RouteOptionRecord {
+): RouteOptionRecord | null {
+  if (plan.options.length === 0) return null;
   const allowed =
     preferredModes.length > 0
       ? plan.options.filter((o) => preferredModes.includes(o.mode))
@@ -153,7 +154,7 @@ function selectPreferredRouteOption(
 
 export async function evaluateAndRankJobs(params: {
   jobs: JobRecord[];
-  origin: LocationPoint;
+  origin: LocationPoint | null;
   filters: SearchFilterCriteria;
   sourceReliabilityMap: Map<string, number>;
   savedJobIds?: Set<string>;
@@ -190,18 +191,19 @@ export async function evaluateAndRankJobs(params: {
     let distanceKm: number | null = null;
 
     if (job.employmentType === 'online') {
-      routePlan = planOnlineJobRoute(origin);
-      bestOption = routePlan.options[0];
       distanceKm = 0;
-    } else if (job.location) {
+    } else if (origin?.nearestStationCode && job.location?.nearestStationCode) {
       routePlan = await planMultiModalRoutes(origin, job.location);
       bestOption = selectPreferredRouteOption(routePlan, filters.preferredModes);
       distanceKm = routePlan.straightDistanceKm;
     }
 
+    const commuteCanBeEstimated = job.employmentType === 'online' || Boolean(bestOption);
     const roundTripCost = bestOption ? bestOption.fareRoundTripThb : 0;
     const roundTripMin = bestOption ? bestOption.durationOneWayMin * 2 : 0;
-    const netIncome = calculateNetIncome(job.normalizedDailyWage, roundTripCost);
+    const netIncome = commuteCanBeEstimated
+      ? calculateNetIncome(job.normalizedDailyWage, roundTripCost)
+      : null;
     const effectiveHourly = calculateEffectiveHourlyIncome(
       netIncome,
       job.workingHoursPerDay,

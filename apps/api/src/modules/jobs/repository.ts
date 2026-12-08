@@ -17,6 +17,66 @@ import { findNearestStation, resolveBangkokLocation } from '../geolocation/geoco
 export const DEFAULT_USER_ID = 'user-default';
 export const DEFAULT_PREF_ID = 'pref-default';
 
+export function ensureGoogleUser(
+  db: DatabaseSync,
+  identity: { sub: string; email: string; name: string }
+): { id: string; preferenceId: string } {
+  let user = db
+    .prepare('SELECT id FROM users WHERE google_sub = ?')
+    .get(identity.sub) as { id: string } | undefined;
+
+  if (!user) {
+    const byEmail = db.prepare('SELECT id FROM users WHERE email = ?').get(identity.email) as
+      | { id: string }
+      | undefined;
+    if (byEmail) {
+      user = byEmail;
+      db.prepare('UPDATE users SET google_sub = ?, display_name = ? WHERE id = ?').run(
+        identity.sub,
+        identity.name,
+        user.id
+      );
+    } else {
+      const id = `user-google-${crypto.createHash('sha256').update(identity.sub).digest('hex').slice(0, 24)}`;
+      db.prepare(`
+        INSERT INTO users (id, email, display_name, google_sub, home_location_id, gps_consent_granted)
+        VALUES (?, ?, ?, ?, NULL, 0)
+      `).run(id, identity.email, identity.name, identity.sub);
+      user = { id };
+    }
+  } else {
+    db.prepare('UPDATE users SET email = ?, display_name = ? WHERE id = ?').run(
+      identity.email,
+      identity.name,
+      user.id
+    );
+  }
+
+  const existingPreference = db
+    .prepare('SELECT id FROM user_preferences WHERE user_id = ? LIMIT 1')
+    .get(user.id) as { id: string } | undefined;
+  if (existingPreference) return { id: user.id, preferenceId: existingPreference.id };
+
+  const preferenceId = `pref-google-${crypto.createHash('sha256').update(identity.sub).digest('hex').slice(0, 24)}`;
+  db.prepare(`
+    INSERT INTO user_preferences
+      (id, user_id, profile_name, employment_types_json, min_wage_daily,
+       work_days_json, max_distance_km, max_travel_time_min,
+       preferred_modes_json, experience_level, keywords_json, auto_alert_enabled)
+    VALUES (?, ?, 'งานที่สนใจ', '["part_time","full_time","online","freelance"]',
+      0, '[]', 15, 60, '["bts","mrt","bus","walk","grab"]', 'any', '[]', 0)
+  `).run(preferenceId, user.id);
+  return { id: user.id, preferenceId };
+}
+
+export function getUserPreferenceId(db: DatabaseSync, userId = DEFAULT_USER_ID): string {
+  const row = db
+    .prepare('SELECT id FROM user_preferences WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1')
+    .get(userId) as { id: string } | undefined;
+  if (!row) throw new Error(`Preferences for user ${userId} not found`);
+  return row.id;
+}
+
 function mapLocationRow(row: Record<string, unknown> | undefined): LocationPoint | null {
   if (!row) return null;
   return {
@@ -67,6 +127,7 @@ export function updateUserLocation(
   userId = DEFAULT_USER_ID
 ): UserProfileRecord {
   const nearest = findNearestStation(input.latitude, input.longitude);
+  const nearestCode = nearest.distanceKm <= 20 ? nearest.station.code : null;
   const locId = `loc-user-${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
@@ -80,7 +141,7 @@ export function updateUserLocation(
     input.district ?? nearest.station.district,
     input.latitude,
     input.longitude,
-    nearest.station.code,
+    nearestCode,
     now
   );
 
@@ -181,6 +242,8 @@ export function listAllJobs(db: DatabaseSync): JobRecord[] {
        FROM jobs j
        JOIN job_sources s ON s.id = j.source_id
        LEFT JOIN locations l ON l.id = j.location_id
+       WHERE s.is_authorized_feed = 1
+         AND j.feed_last_seen_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-24 hours')
        ORDER BY j.created_at DESC`
     )
     .all() as Array<Record<string, unknown>>;
@@ -204,6 +267,13 @@ export function getJobById(db: DatabaseSync, jobId: string): JobRecord | null {
     .get(jobId) as Record<string, unknown> | undefined;
 
   return row ? mapJobRow(row) : null;
+}
+
+export function getJobBySourceUrl(db: DatabaseSync, sourceUrl: string): JobRecord | null {
+  const row = db
+    .prepare('SELECT id FROM jobs WHERE normalized_url_hash = ?')
+    .get(normalizeJobUrlHash(sourceUrl)) as { id: string } | undefined;
+  return row ? getJobById(db, row.id) : null;
 }
 
 function mapJobRow(row: Record<string, unknown>): JobRecord {
@@ -262,11 +332,30 @@ function mapJobRow(row: Record<string, unknown>): JobRecord {
   };
 }
 
-function ensureSourceForType(db: DatabaseSync, sourceType: SourceType): string {
+function ensureSourceForType(
+  db: DatabaseSync,
+  sourceType: SourceType,
+  sourceUrl: string,
+  authorizedFeed = false
+): string {
+  let sourceOrigin = 'https://user-submitted.invalid';
+  try {
+    sourceOrigin = new URL(sourceUrl).origin;
+  } catch {
+    // Keep non-URL text submissions explicitly marked as user-provided.
+  }
   const existing = db
-    .prepare('SELECT id FROM job_sources WHERE source_type = ? LIMIT 1')
-    .get(sourceType) as { id: string } | undefined;
-  if (existing) return existing.id;
+    .prepare('SELECT id FROM job_sources WHERE source_type = ? AND base_url = ? LIMIT 1')
+    .get(sourceType, sourceOrigin) as { id: string } | undefined;
+  if (existing) {
+    if (authorizedFeed) {
+      db.prepare('UPDATE job_sources SET is_authorized_feed = 1, last_synced_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        existing.id
+      );
+    }
+    return existing.id;
+  }
 
   const id = `src-${sourceType}-${crypto.randomUUID().slice(0, 6)}`;
   const scoreMap: Record<SourceType, number> = {
@@ -279,8 +368,16 @@ function ensureSourceForType(db: DatabaseSync, sourceType: SourceType): string {
   };
   db.prepare(
     `INSERT INTO job_sources (id, source_type, name, base_url, reliability_base_score, is_authorized_feed, last_synced_at)
-     VALUES (?, ?, ?, 'https://submitted.routemind.local', ?, 1, datetime('now'))`
-  ).run(id, sourceType, `แหล่งข้อมูล (${sourceType})`, scoreMap[sourceType] ?? 70);
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    sourceType,
+    sourceType === 'user_text' ? 'ข้อความที่ผู้ใช้เพิ่ม' : new URL(sourceOrigin).hostname,
+    sourceOrigin,
+    scoreMap[sourceType] ?? 70,
+    authorizedFeed ? 1 : 0,
+    authorizedFeed ? new Date().toISOString() : null
+  );
   return id;
 }
 
@@ -291,15 +388,20 @@ export function insertParsedJob(
     rawText: string;
     sourceUrl: string;
     sourceType: SourceType;
+    authorizedFeed?: boolean;
+    resolvedLocation?: LocationPoint | null;
+    postedAt?: string | null;
   }
 ): JobRecord {
   const { parsed, rawText, sourceUrl, sourceType } = params;
-  const sourceId = ensureSourceForType(db, sourceType);
+  const sourceId = ensureSourceForType(db, sourceType, sourceUrl, params.authorizedFeed ?? false);
   const now = new Date().toISOString();
   const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
 
   let locationId: string | null = null;
-  const resolvedLoc = resolveBangkokLocation(parsed.locationText ?? rawText);
+  const resolvedLoc = Object.prototype.hasOwnProperty.call(params, 'resolvedLocation')
+    ? params.resolvedLocation ?? null
+    : resolveBangkokLocation(parsed.locationText ?? rawText);
   if (resolvedLoc) {
     if (resolvedLoc.id === 'loc-online') {
       const onlineExists = db.prepare("SELECT id FROM locations WHERE id = 'loc-online'").get();
@@ -340,8 +442,8 @@ export function insertParsedJob(
       work_days_json, work_schedule_text, location_id, location_text,
       qualifications_json, experience_required, contact_channels_json,
       missing_fields_json, ambiguous_fields_json, scam_risk_score, scam_flags_json,
-      verification_status, posted_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      verification_status, posted_at, feed_last_seen_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     jobId,
     sourceId,
@@ -369,8 +471,104 @@ export function insertParsedJob(
     parsed.scamRiskScore,
     JSON.stringify(parsed.scamFlags),
     parsed.verificationStatus,
-    now,
+    params.authorizedFeed ? params.postedAt ?? null : null,
+    params.authorizedFeed ? now : null,
     now
+  );
+
+  return getJobById(db, jobId)!;
+}
+
+export function updateParsedJobFromFeed(
+  db: DatabaseSync,
+  jobId: string,
+  params: {
+    parsed: ParsedJobDraft;
+    rawText: string;
+    sourceUrl: string;
+    sourceType: SourceType;
+    resolvedLocation?: LocationPoint | null;
+    postedAt?: string | null;
+  }
+): JobRecord {
+  const { parsed, rawText, sourceUrl, sourceType } = params;
+  const sourceId = ensureSourceForType(db, sourceType, sourceUrl, true);
+  const now = new Date().toISOString();
+  const resolvedLoc = Object.prototype.hasOwnProperty.call(params, 'resolvedLocation')
+    ? params.resolvedLocation ?? null
+    : resolveBangkokLocation(parsed.locationText ?? rawText);
+  let locationId: string | null = null;
+  if (resolvedLoc) {
+    if (resolvedLoc.id === 'loc-online') {
+      const onlineExists = db.prepare("SELECT id FROM locations WHERE id = 'loc-online'").get() as
+        | { id: string }
+        | undefined;
+      locationId = onlineExists?.id ?? null;
+    } else {
+      locationId = `loc-${crypto.randomUUID().slice(0, 8)}`;
+      db.prepare(
+        `INSERT INTO locations (id, label, address_text, district, province, latitude, longitude, geocode_confidence, nearest_station_code, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        locationId,
+        resolvedLoc.label,
+        resolvedLoc.addressText,
+        resolvedLoc.district,
+        resolvedLoc.province,
+        resolvedLoc.latitude,
+        resolvedLoc.longitude,
+        resolvedLoc.geocodeConfidence,
+        resolvedLoc.nearestStationCode,
+        now
+      );
+    }
+  }
+
+  const fingerprint = computeContentFingerprint({
+    title: parsed.title,
+    companyName: parsed.companyName,
+    locationText: parsed.locationText,
+    wageAmount: parsed.wageAmount,
+  });
+  db.prepare(`
+    UPDATE jobs SET
+      source_id = ?, source_url = ?, normalized_url_hash = ?, content_fingerprint = ?,
+      title = ?, company_name = ?, description = ?, raw_text = ?, employment_type = ?,
+      wage_amount = ?, wage_unit = ?, normalized_daily_wage = ?, working_hours_per_day = ?,
+      work_days_json = ?, work_schedule_text = ?, location_id = ?, location_text = ?,
+      qualifications_json = ?, experience_required = ?, contact_channels_json = ?,
+      missing_fields_json = ?, ambiguous_fields_json = ?, scam_risk_score = ?, scam_flags_json = ?,
+      verification_status = ?, posted_at = ?, feed_last_seen_at = ?
+    WHERE id = ?
+  `).run(
+    sourceId,
+    sourceUrl,
+    normalizeJobUrlHash(sourceUrl),
+    fingerprint,
+    parsed.title,
+    parsed.companyName,
+    parsed.description,
+    rawText,
+    parsed.employmentType,
+    parsed.wageAmount,
+    parsed.wageUnit,
+    parsed.normalizedDailyWage,
+    parsed.workingHoursPerDay,
+    JSON.stringify(parsed.workDays),
+    parsed.workScheduleText,
+    locationId,
+    parsed.locationText,
+    JSON.stringify(parsed.qualifications),
+    parsed.experienceRequired,
+    JSON.stringify(parsed.contactChannels),
+    JSON.stringify(parsed.missingFields),
+    JSON.stringify(parsed.ambiguousFields),
+    parsed.scamRiskScore,
+    JSON.stringify(parsed.scamFlags),
+    parsed.verificationStatus,
+    params.postedAt ?? null,
+    now,
+    jobId
   );
 
   return getJobById(db, jobId)!;

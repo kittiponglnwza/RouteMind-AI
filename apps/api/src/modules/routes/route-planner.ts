@@ -3,73 +3,17 @@ import {
   type LocationPoint,
   type RouteOptionRecord,
   type RoutePlanResult,
+  type RouteStation,
   type RouteStepDetail,
   haversineDistanceKm,
   round2,
 } from '@routemind/shared';
-import { type TransitStation, findNearestStation } from '../geolocation/geocoder.js';
+import { findNearestStation } from '../geolocation/geocoder.js';
+import { findShortestRailPath } from '../geolocation/bangkok-network.js';
 
-function computeBtsHops(a: TransitStation, b: TransitStation): { hops: number; transfers: number } {
-  if (a.code === b.code) return { hops: 0, transfers: 0 };
-  if (a.line === b.line) {
-    return { hops: Math.abs(a.seq - b.seq), transfers: 0 };
-  }
-  // Transfer via BTS Siam (seq 7 on Sukhumvit, seq 0 on Silom)
-  const sukhumvitSiamSeq = 7;
-  const silomSiamSeq = 0;
-  const distA = a.line === 'sukhumvit' ? Math.abs(a.seq - sukhumvitSiamSeq) : Math.abs(a.seq - silomSiamSeq);
-  const distB = b.line === 'sukhumvit' ? Math.abs(b.seq - sukhumvitSiamSeq) : Math.abs(b.seq - silomSiamSeq);
-  return { hops: distA + distB, transfers: 1 };
-}
-
-function computeBtsFare(hops: number): number {
-  if (hops <= 0) return 17;
-  const table = [17, 17, 25, 28, 32, 35, 40, 43, 47, 50, 52, 55, 59, 62];
-  return hops < table.length ? table[hops] : 62;
-}
-
-function computeMrtHopsAndFare(a: TransitStation, b: TransitStation): {
-  hops: number;
-  transfers: number;
-  fare: number;
-} {
-  if (a.code === b.code) return { hops: 0, transfers: 0, fare: 17 };
-  if (a.line === b.line) {
-    const rawDiff = Math.abs(a.seq - b.seq);
-    const hops = a.line === 'blue' ? Math.min(rawDiff, 28 - rawDiff) : rawDiff;
-    const fare = Math.min(45, 17 + Math.round(hops * 2.5));
-    return { hops: Math.max(1, hops), transfers: 0, fare };
-  }
-  // Cross Blue <-> Purple at Tao Poon (BL10 / PP16)
-  const distA = a.line === 'blue' ? Math.abs(a.seq - 10) : Math.abs(16 - a.seq);
-  const distB = b.line === 'blue' ? Math.abs(b.seq - 10) : Math.abs(16 - b.seq);
-  const hops = Math.max(1, distA + distB);
-  const fare = Math.min(59, 17 + Math.round(hops * 2.6) + 10);
-  return { hops, transfers: 1, fare };
-}
-
-function selectBusLines(originDistrict: string | null, destDistrict: string | null): {
-  lineLabel: string;
-  fareOneWay: number;
-  transfers: number;
-} {
-  const pair = `${originDistrict ?? ''}-${destDistrict ?? ''}`;
-  if (/จตุจักร|พญาไท|ราชเทวี|ปทุมวัน/.test(originDistrict ?? '') && /จตุจักร|พญาไท|ราชเทวี|ปทุมวัน/.test(destDistrict ?? '')) {
-    return { lineLabel: 'รถเมล์ปรับอากาศ สาย 29 / 34 / 510', fareOneWay: 15, transfers: 0 };
-  }
-  if (/บางซื่อ/.test(pair)) {
-    return { lineLabel: 'รถเมล์ ขสมก. สาย 50 / 97', fareOneWay: 15, transfers: 0 };
-  }
-  if (/วัฒนา|คลองเตย|บางนา/.test(pair)) {
-    return { lineLabel: 'รถเมล์ปรับอากาศ สาย 38 / 511', fareOneWay: 20, transfers: 0 };
-  }
-  if (/ห้วยขวาง/.test(pair)) {
-    return { lineLabel: 'รถเมล์ปรับอากาศ สาย 73 / 136 / 514', fareOneWay: 20, transfers: 1 };
-  }
-  if (/บางรัก|สาทร/.test(pair)) {
-    return { lineLabel: 'รถเมล์ปรับอากาศ สาย 77 / 504', fareOneWay: 20, transfers: 0 };
-  }
-  return { lineLabel: 'รถเมล์ ขสมก. ต่อสายหลักเข้าเมือง', fareOneWay: 24, transfers: 1 };
+function estimateBtsFare(hops: number): number {
+  const oneWayFareByHop = [17, 17, 25, 28, 32, 35, 40, 43, 47, 50, 52, 55, 59, 62];
+  return oneWayFareByHop[Math.min(Math.max(0, hops), oneWayFareByHop.length - 1)];
 }
 
 function buildFeederStep(
@@ -136,6 +80,8 @@ export function planOnlineJobRoute(origin: LocationPoint): RoutePlanResult {
         fareThb: 0,
       },
     ],
+    geometry: [],
+    segments: [],
     deepLinkUrl: null,
     isEstimated: false,
     disclaimerText: 'งานออนไลน์ 100% ไม่มีต้นทุนเวลาและค่าโดยสาร',
@@ -156,7 +102,8 @@ export function planOnlineJobRoute(origin: LocationPoint): RoutePlanResult {
 
 export async function planMultiModalRoutes(
   origin: LocationPoint,
-  destination: LocationPoint
+  destination: LocationPoint,
+  routeOptions: { skipExternalOsrm?: boolean } = {}
 ): Promise<RoutePlanResult> {
   if (destination.id === 'loc-online' || destination.district === 'ออนไลน์') {
     return planOnlineJobRoute(origin);
@@ -171,41 +118,8 @@ export async function planMultiModalRoutes(
     destination.longitude
   );
 
-  // Optional live Google Maps Routes API enrichment for driving/walking baseline when key is configured
-  let providerSource: 'google_routes_api' | 'bangkok_transit_engine' = 'bangkok_transit_engine';
-  let liveDriveMin: number | null = null;
-  const gmapsKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
-  if (gmapsKey) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': gmapsKey,
-          'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters',
-        },
-        body: JSON.stringify({
-          origin: { location: { latLng: { latitude: origin.latitude, longitude: origin.longitude } } },
-          destination: { location: { latLng: { latitude: destination.latitude, longitude: destination.longitude } } },
-          travelMode: 'DRIVE',
-        }),
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        const json = (await res.json()) as { routes?: Array<{ duration?: string }> };
-        const durSec = Number(json.routes?.[0]?.duration?.replace('s', ''));
-        if (durSec > 0) {
-          liveDriveMin = Math.max(5, Math.round(durSec / 60));
-          providerSource = 'google_routes_api';
-        }
-      }
-    } catch {
-      // Fallback cleanly to Bangkok Transit Engine
-    }
-  }
+  // Rail geometry uses the local station graph. It is not a live traffic or schedule feed.
+  const providerSource: 'bangkok_transit_engine' = 'bangkok_transit_engine';
 
   const disclaimer =
     'ค่าโดยสารและเวลาเดินทางอาจเปลี่ยนแปลงตามช่วงเวลาเร่งด่วน สภาพการจราจร และโปรโมชันของผู้ให้บริการ';
@@ -213,13 +127,16 @@ export async function planMultiModalRoutes(
   // 1. BTS Option
   const btsOrig = findNearestStation(origin.latitude, origin.longitude, 'bts');
   const btsDest = findNearestStation(destination.latitude, destination.longitude, 'bts');
-  const btsCalc = computeBtsHops(btsOrig.station, btsDest.station);
-  const btsBaseFare = computeBtsFare(btsCalc.hops);
+  const btsPath = findShortestRailPath(btsOrig.station.code, btsDest.station.code, 'bts');
+  const btsCalc = { hops: Math.max(0, (btsPath?.stations.length ?? 1) - 1), transfers: btsPath?.transfers ?? 0 };
+  const btsBaseFare = estimateBtsFare(btsCalc.hops);
   const btsFeederIn = buildFeederStep(`BTS ${btsOrig.station.nameTh}`, btsOrig.distanceKm, true);
   const btsFeederOut = buildFeederStep(`BTS ${btsDest.station.nameTh}`, btsDest.distanceKm, false);
   const btsRailMin = Math.max(3, Math.round(btsCalc.hops * 2.2) + 4 + btsCalc.transfers * 4);
   const btsOneWayFare = btsBaseFare + btsFeederIn.extraFare + btsFeederOut.extraFare;
   const btsOneWayMin = btsRailMin + btsFeederIn.extraMin + btsFeederOut.extraMin;
+  const btsTrackGeometry = btsPath?.stations.map((station) => [station.latitude, station.longitude] as [number, number]) ?? [];
+  const btsGeometry = [[origin.latitude, origin.longitude] as [number, number], ...btsTrackGeometry, [destination.latitude, destination.longitude] as [number, number]];
   const btsOpt: RouteOptionRecord = {
     id: `opt-bts-${crypto.randomUUID().slice(0, 8)}`,
     routeId,
@@ -229,37 +146,52 @@ export async function planMultiModalRoutes(
     destinationStop: `BTS ${btsDest.station.nameTh}`,
     stationOrStopCount: btsCalc.hops,
     transfersCount: btsCalc.transfers + (btsFeederIn.extraFare > 0 ? 1 : 0) + (btsFeederOut.extraFare > 0 ? 1 : 0),
-    distanceKm: round2(Math.max(straightKm * 1.22, btsCalc.hops * 1.05)),
+    distanceKm: round2((btsPath?.distanceKm ?? straightKm) + btsOrig.distanceKm + btsDest.distanceKm),
     durationOneWayMin: btsOneWayMin,
     fareOneWayThb: btsOneWayFare,
     fareRoundTripThb: btsOneWayFare * 2,
     steps: [
       btsFeederIn.step,
       {
-        instruction: `ขึ้นรถไฟฟ้า BTS จากสถานี${btsOrig.station.nameTh} ไปยังสถานี${btsDest.station.nameTh} (${btsCalc.hops} สถานี)`,
+        instruction: btsPath ? `ขึ้น BTS ${btsPath.stations.map((station) => station.nameTh).join(' → ')}` : `ขึ้น BTS จากสถานี${btsOrig.station.nameTh} ไปยังสถานี${btsDest.station.nameTh}`,
         mode: 'bts',
         durationMin: btsRailMin,
-        distanceKm: round2(Math.max(1, btsCalc.hops * 1.05)),
+        distanceKm: btsPath?.distanceKm ?? straightKm,
         fareThb: btsBaseFare,
         lineName: 'BTS Skytrain',
       },
       btsFeederOut.step,
     ],
+    geometry: btsGeometry,
+    segments: [
+      { mode: 'walk', lineName: 'ทางเข้าสถานีโดยประมาณ', geometry: [btsGeometry[0], btsGeometry[1]] },
+      { mode: 'bts', lineName: 'แนวสถานี BTS', geometry: btsTrackGeometry },
+      { mode: 'walk', lineName: 'ทางออกจากสถานีโดยประมาณ', geometry: [btsGeometry[btsGeometry.length - 2], btsGeometry[btsGeometry.length - 1]] },
+    ],
+    boardStation: btsOrig.station as RouteStation,
+    alightStation: btsDest.station as RouteStation,
     deepLinkUrl: null,
-    isEstimated: false,
-    disclaimerText: `อ้างอิงโครงสร้างอัตราค่าโดยสารรถไฟฟ้า BTS | ${disclaimer}`,
+    isEstimated: true,
+    disclaimerText: `แนวสถานีอ้างอิงจากโครงข่ายสถานี ค่าเวลาและค่าโดยสารเป็นค่าประมาณ | ${disclaimer}`,
     calculatedAt: now,
   };
 
   // 2. MRT Option
   const mrtOrig = findNearestStation(origin.latitude, origin.longitude, 'mrt');
   const mrtDest = findNearestStation(destination.latitude, destination.longitude, 'mrt');
-  const mrtCalc = computeMrtHopsAndFare(mrtOrig.station, mrtDest.station);
+  const mrtPath = findShortestRailPath(mrtOrig.station.code, mrtDest.station.code, 'mrt');
+  const mrtCalc = {
+    hops: Math.max(0, (mrtPath?.stations.length ?? 1) - 1),
+    transfers: mrtPath?.transfers ?? 0,
+    fare: Math.min(45, 17 + Math.round(Math.max(0, (mrtPath?.stations.length ?? 1) - 1) * 2.5)),
+  };
   const mrtFeederIn = buildFeederStep(`MRT ${mrtOrig.station.nameTh}`, mrtOrig.distanceKm, true);
   const mrtFeederOut = buildFeederStep(`MRT ${mrtDest.station.nameTh}`, mrtDest.distanceKm, false);
   const mrtRailMin = Math.max(3, Math.round(mrtCalc.hops * 2.3) + 4 + mrtCalc.transfers * 5);
   const mrtOneWayFare = mrtCalc.fare + mrtFeederIn.extraFare + mrtFeederOut.extraFare;
   const mrtOneWayMin = mrtRailMin + mrtFeederIn.extraMin + mrtFeederOut.extraMin;
+  const mrtTrackGeometry = mrtPath?.stations.map((station) => [station.latitude, station.longitude] as [number, number]) ?? [];
+  const mrtGeometry = [[origin.latitude, origin.longitude] as [number, number], ...mrtTrackGeometry, [destination.latitude, destination.longitude] as [number, number]];
   const mrtOpt: RouteOptionRecord = {
     id: `opt-mrt-${crypto.randomUUID().slice(0, 8)}`,
     routeId,
@@ -269,160 +201,45 @@ export async function planMultiModalRoutes(
     destinationStop: `MRT ${mrtDest.station.nameTh}`,
     stationOrStopCount: mrtCalc.hops,
     transfersCount: mrtCalc.transfers + (mrtFeederIn.extraFare > 0 ? 1 : 0) + (mrtFeederOut.extraFare > 0 ? 1 : 0),
-    distanceKm: round2(Math.max(straightKm * 1.25, mrtCalc.hops * 1.1)),
+    distanceKm: round2((mrtPath?.distanceKm ?? straightKm) + mrtOrig.distanceKm + mrtDest.distanceKm),
     durationOneWayMin: mrtOneWayMin,
     fareOneWayThb: mrtOneWayFare,
     fareRoundTripThb: mrtOneWayFare * 2,
     steps: [
       mrtFeederIn.step,
       {
-        instruction: `ขึ้นรถไฟฟ้า MRT จากสถานี${mrtOrig.station.nameTh} ไปยังสถานี${mrtDest.station.nameTh} (${mrtCalc.hops} สถานี)`,
+        instruction: mrtPath ? `ขึ้น MRT ${mrtPath.stations.map((station) => station.nameTh).join(' → ')}` : `ขึ้น MRT จากสถานี${mrtOrig.station.nameTh} ไปยังสถานี${mrtDest.station.nameTh}`,
         mode: 'mrt',
         durationMin: mrtRailMin,
-        distanceKm: round2(Math.max(1, mrtCalc.hops * 1.1)),
+        distanceKm: mrtPath?.distanceKm ?? straightKm,
         fareThb: mrtCalc.fare,
         lineName: 'MRT Metro',
       },
       mrtFeederOut.step,
     ],
-    deepLinkUrl: null,
-    isEstimated: false,
-    disclaimerText: `อ้างอิงโครงสร้างอัตราค่าโดยสารรถไฟฟ้า MRT | ${disclaimer}`,
-    calculatedAt: now,
-  };
-
-  // 3. Bus (รถเมล์ ขสมก.) Option
-  const busInfo = selectBusLines(origin.district, destination.district);
-  const busRoadKm = round2(Math.max(0.8, straightKm * 1.35));
-  const busMin = Math.max(10, Math.round((busRoadKm / 14.5) * 60) + 8 + busInfo.transfers * 7);
-  const busStops = Math.max(2, Math.round(busRoadKm * 2.1));
-  const busOpt: RouteOptionRecord = {
-    id: `opt-bus-${crypto.randomUUID().slice(0, 8)}`,
-    routeId,
-    mode: 'bus',
-    summaryLabel: busInfo.lineLabel,
-    originStop: `ป้ายใกล้ ${origin.label}`,
-    destinationStop: `ป้ายใกล้ ${destination.label}`,
-    stationOrStopCount: busStops,
-    transfersCount: busInfo.transfers,
-    distanceKm: busRoadKm,
-    durationOneWayMin: busMin,
-    fareOneWayThb: busInfo.fareOneWay,
-    fareRoundTripThb: busInfo.fareOneWay * 2,
-    steps: [
-      {
-        instruction: `เดินไปยังป้ายรถโดยสารประจำทางใกล้ ${origin.label}`,
-        mode: 'walk',
-        durationMin: 3,
-        distanceKm: 0.25,
-        fareThb: 0,
-      },
-      {
-        instruction: `นั่ง ${busInfo.lineLabel} (${busStops} ป้าย)`,
-        mode: 'bus',
-        durationMin: busMin - 6,
-        distanceKm: round2(Math.max(0.5, busRoadKm - 0.5)),
-        fareThb: busInfo.fareOneWay,
-        lineName: busInfo.lineLabel,
-      },
-      {
-        instruction: `เดินจากป้ายรถเมล์ไปยัง ${destination.label}`,
-        mode: 'walk',
-        durationMin: 3,
-        distanceKm: 0.25,
-        fareThb: 0,
-      },
+    geometry: mrtGeometry,
+    segments: [
+      { mode: 'walk', lineName: 'ทางเข้าสถานีโดยประมาณ', geometry: [mrtGeometry[0], mrtGeometry[1]] },
+      { mode: 'mrt', lineName: 'แนวสถานี MRT', geometry: mrtTrackGeometry },
+      { mode: 'walk', lineName: 'ทางออกจากสถานีโดยประมาณ', geometry: [mrtGeometry[mrtGeometry.length - 2], mrtGeometry[mrtGeometry.length - 1]] },
     ],
+    boardStation: mrtOrig.station as RouteStation,
+    alightStation: mrtDest.station as RouteStation,
     deepLinkUrl: null,
     isEstimated: true,
-    disclaimerText: `เวลาเดินรถเมล์ขึ้นอยู่กับสภาพการจราจรบนถนนหลัก | ${disclaimer}`,
+    disclaimerText: `แนวสถานีอ้างอิงจากโครงข่ายสถานี ค่าเวลาและค่าโดยสารเป็นค่าประมาณ | ${disclaimer}`,
     calculatedAt: now,
   };
 
-  // 4. Grab Option (with Official Booking Deep Link)
-  const grabRoadKm = round2(Math.max(0.6, straightKm * 1.32));
-  const grabMin = liveDriveMin ?? Math.max(6, Math.round((grabRoadKm / 24) * 60) + 4);
-  const grabFareOneWay = Math.max(35, Math.round(25 + grabRoadKm * 9.5 + grabMin * 0.8));
-  const grabDeepLink = `grab://open?screenType=BOOKING&pickUpLatitude=${origin.latitude}&pickUpLongitude=${origin.longitude}&dropOffLatitude=${destination.latitude}&dropOffLongitude=${destination.longitude}`;
-  const grabOpt: RouteOptionRecord = {
-    id: `opt-grab-${crypto.randomUUID().slice(0, 8)}`,
-    routeId,
-    mode: 'grab',
-    summaryLabel: `GrabBike / JustGrab (${grabRoadKm} กม.)`,
-    originStop: origin.label,
-    destinationStop: destination.label,
-    stationOrStopCount: 1,
-    transfersCount: 0,
-    distanceKm: grabRoadKm,
-    durationOneWayMin: grabMin,
-    fareOneWayThb: grabFareOneWay,
-    fareRoundTripThb: grabFareOneWay * 2,
-    steps: [
-      {
-        instruction: `เรียกรถผ่านแอป Grab จาก ${origin.label} ไปยัง ${destination.label}`,
-        mode: 'grab',
-        durationMin: grabMin,
-        distanceKm: grabRoadKm,
-        fareThb: grabFareOneWay,
-        lineName: 'Grab On-Demand',
-      },
-    ],
-    deepLinkUrl: grabDeepLink,
-    isEstimated: true,
-    disclaimerText:
-      'ราคาประมาณการเบื้องต้นเท่านั้น กรุณาตรวจสอบราคาเสนอจริงแบบเรียลไทม์ในแอป Grab ผ่านปุ่ม Deep Link',
-    calculatedAt: now,
-  };
-
-  // 5. Walking Option
-  const walkKm = round2(Math.max(0.1, straightKm * 1.24));
-  const walkMin = Math.max(2, Math.round((walkKm / 4.8) * 60));
-  const walkOpt: RouteOptionRecord = {
-    id: `opt-walk-${crypto.randomUUID().slice(0, 8)}`,
-    routeId,
-    mode: 'walk',
-    summaryLabel: `เดินเท้า (${walkKm} กม.)`,
-    originStop: origin.label,
-    destinationStop: destination.label,
-    stationOrStopCount: 0,
-    transfersCount: 0,
-    distanceKm: walkKm,
-    durationOneWayMin: walkMin,
-    fareOneWayThb: 0,
-    fareRoundTripThb: 0,
-    steps: [
-      {
-        instruction: `เดินเท้าตามทางเท้าจาก ${origin.label} ไปยัง ${destination.label}`,
-        mode: 'walk',
-        durationMin: walkMin,
-        distanceKm: walkKm,
-        fareThb: 0,
-      },
-    ],
-    deepLinkUrl: null,
-    isEstimated: false,
-    disclaimerText: 'ระยะเวลาเดินเท้าคำนวณที่ความเร็วเฉลี่ย 4.8 กม./ชม.',
-    calculatedAt: now,
-  };
-
-  const options = [btsOpt, mrtOpt, busOpt, grabOpt, walkOpt];
-
-  // Select best recommended option balancing round-trip cost and commute time
-  let recommended = btsOpt;
-  if (walkKm <= 0.95) {
-    recommended = walkOpt;
-  } else {
-    let lowestFriction = Number.POSITIVE_INFINITY;
-    for (const opt of options) {
-      // Disfavor walking long distances (> 2.2 km) in Bangkok heat
-      const walkPenalty = opt.mode === 'walk' && walkKm > 2.2 ? 500 : 0;
-      const friction = opt.fareRoundTripThb + opt.durationOneWayMin * 2.1 + walkPenalty;
-      if (friction < lowestFriction) {
-        lowestFriction = friction;
-        recommended = opt;
-      }
-    }
-  }
+  const options = [btsPath ? btsOpt : null, mrtPath ? mrtOpt : null].filter(
+    (option): option is RouteOptionRecord => option !== null
+  );
+  const recommended = options.length > 0 ? options.reduce((best, option) =>
+    option.fareRoundTripThb + option.durationOneWayMin * 2.1 <
+    best.fareRoundTripThb + best.durationOneWayMin * 2.1
+      ? option
+      : best
+  ) : null;
 
   return {
     routeId,
@@ -431,7 +248,7 @@ export async function planMultiModalRoutes(
     straightDistanceKm: straightKm,
     providerSource,
     calculatedAt: now,
-    recommendedOptionId: recommended.id,
+    recommendedOptionId: recommended?.id ?? '',
     options,
   };
 }

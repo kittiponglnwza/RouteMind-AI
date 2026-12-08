@@ -554,4 +554,15 @@ AI Job Hunter & Smart Route Planner เป็นระบบที่นำเ�
 
 **เอกสารฉบับนี้เป็นข้อเสนอการออกแบบระบบ (System Design Proposal) สำหรับใช้เป็นพื้นฐานในการพัฒนา MVP และต่อยอดเป็นผลิตภัณฑ์จริง**
 
+## Runtime behavior
+
+The proposal above describes planned capabilities. The current app uses these limits:
+
+- Job listings are cleared once during migration. New listings come only from `AUTHORIZED_JOB_FEED_URL`, an authorized JSON feed. When configured, the API fetches it at startup and on the configured interval (5 minutes by default). Feed listings expire from search after 24 hours without a refresh.
+- The feed item must provide the original `sourceUrl`, `sourceType`, `rawText`, and, when available, the source's real `postedAt`. The app leaves the posting date blank when the source does not provide one.
+- Route lines use the station graph bundled with the app. Station-to-station geometry is shown, feeder links are dashed, and time/fare are estimates. This is not live transit arrival, traffic, fare, or road-routing data.
+- Google sign-in and direct Google Calendar writes require a configured Google Web OAuth client, Calendar API, redirect URI, and session secret. See `.env.example`.
+
+The dashboard redesign adapts the [Unslop UI redesign process](https://github.com/heydamir/unslop) by Damir Sokolovsky, licensed under CC BY 4.0.
+
 ืทำ เสร้จ  commit และ push  ตลอด

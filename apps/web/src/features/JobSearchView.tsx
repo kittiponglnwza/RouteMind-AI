@@ -9,7 +9,6 @@ import {
   Navigation,
   Search,
   ShieldAlert,
-  Sparkles,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -140,8 +139,7 @@ export function JobSearchView({
             htmlFor="nl-search-input"
             className="flex items-center gap-2 font-heading text-sm font-bold text-fg"
           >
-            <Sparkles className="h-4 w-4 text-accent" aria-hidden="true" />
-            <span>ค้นหางานด้วยคำสั่งภาษาธรรมชาติ (AI Natural Language Search)</span>
+            <span>ค้นหางานด้วยคำบรรยาย</span>
           </label>
           <div className="flex flex-col gap-2.5 sm:flex-row">
             <input
@@ -158,7 +156,7 @@ export function JobSearchView({
               className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-lg bg-success px-5 py-2.5 text-sm font-semibold text-ink transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
-              <span>{isSearching ? 'กำลังวิเคราะห์...' : 'ให้ AI ค้นหา & จัดอันดับ'}</span>
+              <span>{isSearching ? 'กำลังค้นหา...' : 'ค้นหาและจัดอันดับ'}</span>
             </button>
           </div>
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import type { JobEvaluationResult, LocationPoint } from '@routemind/shared';
+import type { JobEvaluationResult, LocationPoint, RouteOptionRecord } from '@routemind/shared';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -15,12 +15,14 @@ export function BangkokRouteMap({
   origin,
   evaluations,
   selectedJobId,
+  selectedRouteOption,
   onSelectJob,
   onPickOriginOnMap,
 }: {
   origin: LocationPoint;
   evaluations: JobEvaluationResult[];
   selectedJobId: string | null;
+  selectedRouteOption: RouteOptionRecord | null;
   onSelectJob: (jobId: string) => void;
   onPickOriginOnMap?: (lat: number, lng: number) => void;
 }) {
@@ -28,7 +30,7 @@ export function BangkokRouteMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const gmapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
-  const [useGoogleEmbed, setUseGoogleEmbed] = useState<boolean>(Boolean(gmapsApiKey));
+  const [useGoogleEmbed, setUseGoogleEmbed] = useState(false);
 
   useEffect(() => {
     if (useGoogleEmbed || !containerRef.current || mapRef.current) return;
@@ -91,19 +93,12 @@ export function BangkokRouteMap({
 
     let activeDestination: LocationPoint | null = null;
 
-    evaluations.forEach((item, idx) => {
+    evaluations.forEach((item) => {
       const loc = item.job.location;
       if (!loc || item.job.employmentType === 'online') return;
 
       const isSelected = item.job.id === selectedJobId;
       if (isSelected) activeDestination = loc;
-
-      // De-overlap markers that sit almost directly on top of origin
-      const nearOrigin =
-        Math.abs(loc.latitude - origin.latitude) < 0.001 &&
-        Math.abs(loc.longitude - origin.longitude) < 0.001;
-      const lat = nearOrigin ? loc.latitude + 0.0014 * ((idx % 3) + 1) : loc.latitude;
-      const lng = nearOrigin ? loc.longitude + 0.0014 : loc.longitude;
 
       let bg = '#253044';
       let fg = '#E5EAF2';
@@ -136,11 +131,13 @@ export function BangkokRouteMap({
       const netLabel =
         item.netIncomeDailyThb !== null ? `${item.netIncomeDailyThb} บ./วัน` : 'รอตรวจสอบ';
 
-      const marker = L.marker([lat, lng], {
+      const marker = L.marker([loc.latitude, loc.longitude], {
         icon: jobIcon,
         zIndexOffset: isSelected ? 800 : 100,
       }).addTo(group);
-      marker.bindTooltip(`<strong>${safeTitle}</strong><br/>รายได้สุทธิ: ${netLabel}`, {
+      const locationAccuracy =
+        loc.geocodeConfidence === 'exact' ? 'พิกัดที่อยู่' : 'พิกัดย่านโดยประมาณ';
+      marker.bindTooltip(`<strong>${safeTitle}</strong><br/>${locationAccuracy}<br/>รายได้สุทธิ: ${netLabel}`, {
         direction: 'top',
       });
       marker.on('click', () => onSelectJob(item.job.id));
@@ -150,22 +147,38 @@ export function BangkokRouteMap({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (activeDestination) {
-      const dest: LocationPoint = activeDestination;
-      const line = L.polyline(
-        [
-          [origin.latitude, origin.longitude],
-          [dest.latitude, dest.longitude],
-        ],
-        {
-          color: '#8DAFE0',
-          weight: 4,
-          dashArray: '8 6',
-          opacity: 0.95,
-        }
-      ).addTo(group);
+    const routeSegments =
+      evaluations.find((item) => item.job.id === selectedJobId)?.routePlan?.options.find(
+        (option) => option.id === selectedRouteOption?.id
+      )?.segments ?? selectedRouteOption?.segments;
+    if (activeDestination && routeSegments?.some((segment) => segment.geometry.length > 1)) {
+      const lines = routeSegments
+        .filter((segment) => segment.geometry.length > 1)
+        .map((segment) => {
+          const rail = segment.mode === 'bts' || segment.mode === 'mrt';
+          const line = L.polyline(segment.geometry, {
+            color: rail ? '#8DAFE0' : '#8996A9',
+            weight: rail ? 5 : 3,
+            dashArray: rail ? undefined : '5 6',
+            opacity: rail ? 0.95 : 0.72,
+          }).addTo(group);
+          if (rail) {
+            segment.geometry.forEach((point, index) => {
+              if (index === 0 || index === segment.geometry.length - 1 || index % 2 === 0) {
+                L.circleMarker(point, {
+                  radius: 4,
+                  color: '#0B121D',
+                  weight: 2,
+                  fillColor: '#8DAFE0',
+                  fillOpacity: 1,
+                }).addTo(group);
+              }
+            });
+          }
+          return line;
+        });
 
-      const bounds = line.getBounds().pad(0.3);
+      const bounds = L.featureGroup(lines).getBounds().pad(0.3);
       if (prefersReducedMotion) {
         map.fitBounds(bounds, { animate: false });
       } else {
@@ -174,7 +187,7 @@ export function BangkokRouteMap({
     } else {
       map.setView([origin.latitude, origin.longitude], 12, { animate: false });
     }
-  }, [origin, evaluations, selectedJobId, onSelectJob, useGoogleEmbed]);
+  }, [origin, evaluations, selectedJobId, selectedRouteOption, onSelectJob, useGoogleEmbed]);
 
   const activeDest = evaluations.find((e) => e.job.id === selectedJobId)?.job.location;
 
@@ -222,7 +235,7 @@ export function BangkokRouteMap({
             <span className="inline-block h-3 w-3 rounded bg-danger" /> เสี่ยงสูง
           </span>
         </div>
-        <span>คลิกบนแผนที่เพื่อปักหมุดจุดเริ่มต้นใหม่ หรือคลิกตัวเลขคะแนนเพื่อดูเส้นทาง</span>
+          <span>เส้นทึบแสดงแนวสถานีรถไฟฟ้า เส้นประคือช่วงเชื่อมต่อโดยประมาณ</span>
       </div>
     </div>
   );

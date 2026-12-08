@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email TEXT UNIQUE NOT NULL,
   display_name TEXT NOT NULL,
+  google_sub TEXT UNIQUE,
   home_location_id UUID REFERENCES locations(id) ON DELETE SET NULL,
   gps_consent_granted BOOLEAN NOT NULL DEFAULT FALSE,
   gps_consent_at TIMESTAMPTZ,
@@ -183,3 +184,22 @@ CREATE TABLE IF NOT EXISTS notifications (
   is_read BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 12. Calendar events for work shifts, interviews, and reminders
+CREATE TABLE IF NOT EXISTS calendar_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  event_type TEXT NOT NULL DEFAULT 'work_shift' CHECK (event_type IN ('work_shift', 'interview', 'reminder')),
+  work_date DATE NOT NULL,
+  start_time TIME NOT NULL,
+  end_time TIME NOT NULL,
+  location_text TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  google_event_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (end_time > start_time)
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_user_date
+  ON calendar_events(user_id, work_date, start_time);

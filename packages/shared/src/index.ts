@@ -115,6 +115,22 @@ export interface RouteStepDetail {
   lineName?: string;
 }
 
+export interface RouteStation {
+  code: string;
+  system: 'bts' | 'mrt';
+  line: 'sukhumvit' | 'silom' | 'blue' | 'purple';
+  nameTh: string;
+  nameEn: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface RouteGeometrySegment {
+  mode: TransportMode;
+  lineName: string;
+  geometry: Array<[number, number]>;
+}
+
 export interface RouteOptionRecord {
   id: string;
   routeId: string;
@@ -129,10 +145,30 @@ export interface RouteOptionRecord {
   fareOneWayThb: number;
   fareRoundTripThb: number;
   steps: RouteStepDetail[];
+  geometry: Array<[number, number]>;
+  segments: RouteGeometrySegment[];
+  boardStation?: RouteStation | null;
+  alightStation?: RouteStation | null;
   deepLinkUrl: string | null;
   isEstimated: boolean;
   disclaimerText: string;
   calculatedAt: string;
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  userId: string;
+  jobId: string | null;
+  title: string;
+  eventType: 'work_shift' | 'interview' | 'reminder';
+  workDate: string;
+  startTime: string;
+  endTime: string;
+  locationText: string;
+  notes: string;
+  googleEventId: string | null;
+  googleCalendarTemplateUrl: string;
+  createdAt: string;
 }
 
 export interface RoutePlanResult {
@@ -223,7 +259,7 @@ export interface DashboardSummary {
   averageNetIncomeThb: number;
   activeProviders: {
     ai: 'gemini_structured' | 'thai_nlp_heuristic';
-    maps: 'google_routes_api' | 'bangkok_transit_engine';
+    maps: 'google_geocoding' | 'station_catalog';
     database: 'sqlite_local' | 'postgres_configured';
   };
 }

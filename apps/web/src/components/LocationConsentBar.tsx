@@ -32,7 +32,7 @@ export function LocationConsentBar({
     return () => window.removeEventListener('keydown', onKey);
   }, [showConsentModal]);
 
-  const currentLabel = user?.homeLocation?.label ?? 'อนุสาวรีย์ชัยสมรภูมิ (BTS Victory Monument)';
+  const currentLabel = user?.homeLocation?.label ?? 'ยังไม่ได้เลือกจุดเริ่มต้น';
 
   const handleStationChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const code = e.target.value;
@@ -82,7 +82,7 @@ export function LocationConsentBar({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+              <span className="text-xs font-medium text-fg-muted">
                 จุดเริ่มต้นเดินทางของคุณ
               </span>
               {user?.gpsConsentGranted && (
@@ -108,7 +108,7 @@ export function LocationConsentBar({
             className="min-h-[44px] cursor-pointer rounded-lg border border-line bg-well px-3 py-2 text-sm font-medium text-fg transition-colors duration-200 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
           >
             <option value="" disabled>
-              เปลี่ยนจุดเริ่มต้น (45+ สถานี BTS/MRT)...
+              เลือกสถานีรถไฟฟ้าเป็นจุดเริ่มต้น
             </option>
             {stations.map((st) => (
               <option key={st.code} value={st.code}>
@@ -158,8 +158,8 @@ export function LocationConsentBar({
             </div>
 
             <p className="mt-3 text-sm leading-relaxed text-fg-muted">
-              RouteMind AI ขอใช้พิกัดปัจจุบันของคุณเพื่อคำนวณระยะทาง เวลาเดินทาง และค่าโดยสารไปยังสถานที่ทำงานเท่านั้น
-              โดยไม่เปิดเผยพิกัดละเอียดแก่บุคคลภายนอก และคุณสามารถเปลี่ยนกลับเป็นปักหมุดสถานีเองได้ตลอดเวลา
+              พิกัด GPS จะใช้เป็นจุดเริ่มต้นคำนวณระยะทางและเส้นทาง หากตั้งค่า Google Maps ไว้ ระบบจะส่งพิกัดไปยัง Google เพื่อขอข้อมูลเส้นทาง
+              คุณเลือกสถานีเองแทนการใช้ GPS ได้
             </p>
 
             {gpsError && (

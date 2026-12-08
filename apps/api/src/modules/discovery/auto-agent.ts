@@ -1,6 +1,7 @@
 import type { DatabaseSync } from '../../db/database.js';
 import { type SourceType, isSafeExternalHttpUrl } from '@routemind/shared';
 import { checkDuplicateJob, parseJobPosting } from '../ai-parser/parser.js';
+import { geocodeBangkokLocation } from '../geolocation/google-geocoder.js';
 import { evaluateAndRankJobs } from '../matching-ranking/evaluator.js';
 import {
   createNotificationForMatch,
@@ -8,79 +9,137 @@ import {
   getSavedJobIds,
   getSourceReliabilityMap,
   getUserPreferences,
+  getUserPreferenceId,
   getUserProfile,
   insertParsedJob,
+  getJobBySourceUrl,
   listAllJobs,
   persistRouteAndScore,
+  updateParsedJobFromFeed,
 } from '../jobs/repository.js';
 
 interface AuthorizedFeedPost {
   sourceUrl: string;
   sourceType: SourceType;
   rawText: string;
+  postedAt?: string | null;
 }
 
-const AUTHORIZED_AGENT_DISCOVERY_FEED: AuthorizedFeedPost[] = [
-  {
-    sourceUrl: 'https://careers.bangkokretail.example/feed/siam-event-ambassador-2026',
-    sourceType: 'company_website',
-    rawText:
-      'บริษัท Siam Exhibition รับสตาฟต้อนรับงานนิทรรศการ พาร์ตไทม์ สยามพารากอน ติด BTS สยาม ค่าแรงวันละ 620 บาท ทำงานเสาร์-อาทิตย์ 10:00-19:00 ไม่จำกัดประสบการณ์ โทร 02-777-8811',
-  },
-  {
-    sourceUrl: 'https://jobs.thaiparttime-portal.example/feed/sanampao-cafe-helper-2026',
-    sourceType: 'job_website',
-    rawText:
-      'ร้าน Bean & Bloom รับบาริสต้าพาร์ตไทม์ ติด BTS สนามเป้า ค่าแรง 540 บาทต่อวัน ทำงานวันเสาร์และวันอาทิตย์ 08:30-17:30 ไม่ต้องมีประสบการณ์ LINE: @beanbloom',
-  },
-  {
-    sourceUrl: 'https://facebook.com/bkktransitjobs.example/posts/feed-chidlom-tutor-2026',
-    sourceType: 'facebook_page',
-    rawText:
-      'สถาบันภาษา Chidlom Academy รับผู้ช่วยจัดตารางเรียน พาร์ตไทม์ ติด BTS ชิดลม ค่าแรงวันละ 560 บาท ทำงานเสาร์อาทิตย์ 09:00-18:00 ติดต่อ hr@chidlomacademy.example',
-  },
-];
-
-export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
+export async function runAgentDiscoveryScan(db: DatabaseSync, userId = 'user-default'): Promise<{
   scannedCount: number;
   discoveredCount: number;
   skippedDuplicates: number;
+  refreshedCount: number;
   notificationsCreated: number;
   newJobIds: string[];
+  feedConfigured: boolean;
+  message: string;
 }> {
   const existing = listAllJobs(db);
-  const user = getUserProfile(db);
-  const pref = getUserPreferences(db);
+  const user = getUserProfile(db, userId);
+  const pref = getUserPreferences(db, getUserPreferenceId(db, userId));
   const sourceScores = getSourceReliabilityMap(db);
-  const savedIds = getSavedJobIds(db);
-  const appMap = getApplicationStatusMap(db);
+  const savedIds = getSavedJobIds(db, userId);
+  const appMap = getApplicationStatusMap(db, userId);
 
   let discoveredCount = 0;
+  let refreshedCount = 0;
   let skippedDuplicates = 0;
   let notificationsCreated = 0;
   const newJobIds: string[] = [];
 
-  let feedPosts: AuthorizedFeedPost[] = [...AUTHORIZED_AGENT_DISCOVERY_FEED];
+  let feedPosts: AuthorizedFeedPost[] = [];
   const externalFeedUrl = process.env.AUTHORIZED_JOB_FEED_URL?.trim();
-  if (externalFeedUrl && isSafeExternalHttpUrl(externalFeedUrl).valid) {
+  const feedUrlValid = Boolean(externalFeedUrl && isSafeExternalHttpUrl(externalFeedUrl).valid);
+  if (externalFeedUrl && feedUrlValid) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
       const res = await fetch(externalFeedUrl, { signal: controller.signal });
       clearTimeout(timer);
       if (res.ok) {
-        const items = (await res.json()) as AuthorizedFeedPost[];
+        const payload = (await res.json()) as unknown;
+        const items = Array.isArray(payload)
+          ? payload
+          : payload && typeof payload === 'object' && Array.isArray((payload as { items?: unknown }).items)
+            ? (payload as { items: unknown[] }).items
+            : [];
         if (Array.isArray(items)) {
-          feedPosts = [...feedPosts, ...items.filter((x) => x && typeof x.rawText === 'string')];
+          const allowedTypes: SourceType[] = [
+            'facebook_page', 'facebook_public_url', 'job_website',
+            'company_website', 'user_url',
+          ];
+          feedPosts = items.filter((item): item is AuthorizedFeedPost => {
+            if (!item || typeof item !== 'object') return false;
+            const entry = item as Partial<AuthorizedFeedPost>;
+            if (typeof entry.rawText !== 'string' || !entry.rawText.trim() || typeof entry.sourceUrl !== 'string') return false;
+            if (!entry.sourceType || !allowedTypes.includes(entry.sourceType)) return false;
+            const sourceCheck = isSafeExternalHttpUrl(entry.sourceUrl);
+            if (!sourceCheck.valid || /\.(?:example|invalid)$/i.test(new URL(entry.sourceUrl).hostname)) return false;
+            return true;
+          }).map((entry) => ({
+            ...entry,
+            postedAt:
+              typeof (entry as AuthorizedFeedPost).postedAt === 'string' &&
+              Number.isFinite(Date.parse((entry as AuthorizedFeedPost).postedAt!))
+                ? new Date((entry as AuthorizedFeedPost).postedAt!).toISOString()
+                : null,
+          }));
         }
       }
     } catch {
-      // Keep built-in authorized feed items on external network error
+      // Do not replace a failed live source with fabricated sample listings.
     }
+  }
+
+  if (!externalFeedUrl || !feedUrlValid) {
+    return {
+      scannedCount: 0,
+      discoveredCount: 0,
+      refreshedCount: 0,
+      skippedDuplicates: 0,
+      notificationsCreated: 0,
+      newJobIds: [],
+      feedConfigured: feedUrlValid,
+      message: externalFeedUrl
+        ? 'URL ฟีดงานไม่ถูกต้องหรือเข้าถึงไม่ได้ ระบบไม่ได้เพิ่มประกาศ'
+        : 'ยังไม่ได้ตั้งค่าแหล่งฟีดงานที่ได้รับอนุญาต',
+    };
+  }
+
+  if (feedPosts.length === 0) {
+    return {
+      scannedCount: 0,
+      discoveredCount: 0,
+      refreshedCount: 0,
+      skippedDuplicates: 0,
+      notificationsCreated: 0,
+      newJobIds: [],
+      feedConfigured: true,
+      message: 'ตรวจฟีดแล้ว แต่ไม่มีประกาศที่อ่านได้ ระบบไม่ได้เพิ่มข้อมูลตัวอย่าง',
+    };
   }
 
   for (const item of feedPosts) {
     const parsed = await parseJobPosting(item.rawText);
+    const resolvedLocation = await geocodeBangkokLocation(parsed.locationText ?? item.rawText);
+    const sameSource = getJobBySourceUrl(db, item.sourceUrl);
+    if (sameSource) {
+      const refreshed = updateParsedJobFromFeed(db, sameSource.id, {
+        parsed,
+        rawText: item.rawText,
+        sourceUrl: item.sourceUrl,
+        sourceType: item.sourceType,
+        resolvedLocation,
+        postedAt: item.postedAt,
+      });
+      const existingIndex = existing.findIndex((job) => job.id === refreshed.id);
+      if (existingIndex >= 0) existing[existingIndex] = refreshed;
+      else existing.push(refreshed);
+      refreshedCount++;
+      continue;
+    }
+
     const dup = checkDuplicateJob(
       {
         sourceUrl: item.sourceUrl,
@@ -103,6 +162,9 @@ export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
       rawText: item.rawText,
       sourceUrl: item.sourceUrl,
       sourceType: item.sourceType,
+      authorizedFeed: true,
+      resolvedLocation,
+      postedAt: item.postedAt,
     });
     existing.push(inserted);
     newJobIds.push(inserted.id);
@@ -147,7 +209,10 @@ export async function runAgentDiscoveryScan(db: DatabaseSync): Promise<{
     scannedCount: feedPosts.length,
     discoveredCount,
     skippedDuplicates,
+    refreshedCount,
     notificationsCreated,
     newJobIds,
+    feedConfigured: true,
+    message: `ตรวจฟีดล่าสุด ${feedPosts.length} รายการ เพิ่ม ${discoveredCount} และอัปเดต ${refreshedCount} รายการ`,
   };
 }

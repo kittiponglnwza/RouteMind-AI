@@ -112,9 +112,9 @@ export function resolveBangkokLocation(queryText: string | null | undefined): Lo
       addressText: 'ทำงานออนไลน์จากที่พัก',
       district: 'ออนไลน์',
       province: 'กรุงเทพมหานคร',
-      latitude: 13.7628,
-      longitude: 100.5371,
-      geocodeConfidence: 'exact',
+      latitude: 0,
+      longitude: 0,
+      geocodeConfidence: 'unknown',
       nearestStationCode: null,
     };
   }
@@ -166,7 +166,9 @@ export function resolveBangkokLocation(queryText: string | null | undefined): Lo
     province: 'กรุงเทพมหานคร',
     latitude: matched.latitude,
     longitude: matched.longitude,
-    geocodeConfidence: 'exact',
+    // Station aliases identify an area, not a street address. Keep the
+    // confidence honest so users know this point is a station-area estimate.
+    geocodeConfidence: 'approximate',
     nearestStationCode: matched.code,
   };
 }

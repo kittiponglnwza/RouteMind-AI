@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
+  CalendarDays,
   Compass,
-  FilePlus2,
   LayoutDashboard,
   Map,
+  Rss,
   Search,
 } from 'lucide-react';
 import type {
@@ -12,19 +13,22 @@ import type {
   JobEvaluationResult,
   NotificationRecord,
   WorkDay,
+  CalendarEventRecord,
 } from '@routemind/shared';
 import {
   type DashboardResponse,
   type SearchFilterState,
   type TransitStationDto,
   api,
+  googleSignInUrl,
 } from './lib/api';
 import { LocationConsentBar } from './components/LocationConsentBar';
 import { DashboardView } from './features/DashboardView';
 import { JobSearchView } from './features/JobSearchView';
 import { RouteComparisonView } from './features/RouteComparisonView';
-import { IngestJobView } from './features/IngestJobView';
+import { JobFeedView } from './features/JobFeedView';
 import { TrackerAlertsView } from './features/TrackerAlertsView';
+import { CalendarScheduleView } from './features/CalendarScheduleView';
 
 type ActiveTab = 'dashboard' | 'search' | 'routes' | 'ingest' | 'tracker';
 
@@ -34,6 +38,14 @@ function getInitialTabFromUrl(): ActiveTab {
   if (typeof window === 'undefined') return 'dashboard';
   const param = new URLSearchParams(window.location.search).get('tab') as ActiveTab | null;
   return param && VALID_TABS.includes(param) ? param : 'dashboard';
+}
+
+function loadErrorMessage(error: unknown): string {
+  const status = error && typeof error === 'object' && 'status' in error
+    ? Number((error as { status?: unknown }).status)
+    : null;
+  if (status === 404) return 'API ที่กำลังรันเป็นเวอร์ชันเก่า กรุณารีสตาร์ตเซิร์ฟเวอร์ API';
+  return error instanceof Error ? error.message : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ API ได้';
 }
 
 export function App() {
@@ -48,9 +60,9 @@ export function App() {
       setActiveTabState(tab);
       if (tab === 'routes') {
         const cur = evaluations.find((e) => e.job.id === selectedJobId);
-        if (!cur || cur.job.employmentType === 'online' || !cur.job.location) {
+          if (!cur || cur.job.employmentType === 'online' || !cur.job.location?.nearestStationCode) {
           const firstOnsite = evaluations.find(
-            (e) => e.job.employmentType !== 'online' && Boolean(e.job.location)
+            (e) => e.job.employmentType !== 'online' && Boolean(e.job.location?.nearestStationCode)
           );
           if (firstOnsite) setSelectedJobId(firstOnsite.job.id);
         }
@@ -65,6 +77,14 @@ export function App() {
   );
   const [activeFilters, setActiveFilters] = useState<SearchFilterState | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventRecord[]>([]);
+  const [googleAuth, setGoogleAuth] = useState<{
+    oauthConfigured: boolean;
+    signedIn: boolean;
+    calendarConnected: boolean;
+    email: string | null;
+    displayName: string | null;
+  } | null>(null);
   const [applications, setApplications] = useState<
     Array<{
       id: string;
@@ -86,22 +106,33 @@ export function App() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [dashData, stData, trackerData, notifData] = await Promise.all([
+    const authData = await api.getGoogleAuthStatus();
+    setGoogleAuth(authData);
+    if (authData.oauthConfigured && !authData.signedIn) {
+      setDashboard(null);
+      setEvaluations([]);
+      setCalendarEvents([]);
+      return;
+    }
+
+    const [dashData, stData, trackerData, notifData, calendarData] = await Promise.all([
       api.getDashboard(),
       api.getStations(),
       api.getTracker(),
       api.getNotifications(),
+      api.getCalendarEvents(),
     ]);
     setDashboard(dashData);
     setStations(stData.stations);
     setEvaluations(dashData.allEvaluations);
     setApplications(trackerData.applications);
     setNotifications(notifData.notifications);
+    setCalendarEvents(calendarData.events);
     setSelectedJobId((prev) => {
       if (prev) return prev;
       if (activeTab === 'routes') {
-        const firstOnsite = dashData.allEvaluations.find(
-          (e) => e.job.employmentType !== 'online' && Boolean(e.job.location)
+          const firstOnsite = dashData.allEvaluations.find(
+          (e) => e.job.employmentType !== 'online' && Boolean(e.job.location?.nearestStationCode)
         );
         if (firstOnsite) return firstOnsite.job.id;
       }
@@ -113,7 +144,7 @@ export function App() {
     loadAll()
       .catch((err) => {
         setBannerMessage(
-          err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ API ได้'
+          loadErrorMessage(err)
         );
       })
       .finally(() => setIsInitialLoading(false));
@@ -125,6 +156,22 @@ export function App() {
       setBannerMessage((cur) => (cur === msg ? null : cur));
     }, 4500);
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authResult = params.get('googleAuth');
+    if (!authResult) return;
+    params.delete('googleAuth');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    void loadAll()
+      .then(() => {
+        showToast(authResult === 'connected' ? 'เข้าสู่ระบบและเชื่อม Google Calendar แล้ว' : 'เชื่อม Google ไม่สำเร็จ');
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'โหลดข้อมูลบัญชีไม่สำเร็จ');
+      });
+  }, [loadAll]);
 
   const handleSelectOrigin = async (input: {
     label: string;
@@ -161,7 +208,7 @@ export function App() {
       setActiveFilters(res.parsedFilters);
       if (res.results[0]) setSelectedJobId(res.results[0].job.id);
       const passed = res.results.filter((r) => r.matchPassed).length;
-      showToast(`AI แยกเงื่อนไขสำเร็จ พบงานที่ผ่านเกณฑ์ครบถ้วน ${passed} รายการ`);
+      showToast(`ปรับเงื่อนไขจากข้อความแล้ว พบงานที่ผ่านเกณฑ์ ${passed} รายการ`);
     } finally {
       setIsBusy(false);
     }
@@ -222,11 +269,7 @@ export function App() {
     try {
       const res = await api.runAgentDiscovery();
       await loadAll();
-      showToast(
-        res.discoveredCount > 0
-          ? `AI Agent ค้นพบงานใหม่ ${res.discoveredCount} รายการ (สร้างแจ้งเตือนใหม่ ${res.notificationsCreated} รายการ)`
-          : `สแกนครบ ${res.scannedCount} แหล่งแล้ว ข้อมูลทั้งหมดเป็นปัจจุบัน (ข้ามประกาศซ้ำ ${res.skippedDuplicates} รายการ)`
-      );
+      showToast(res.message);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'รัน AI Agent ไม่สำเร็จ');
     } finally {
@@ -242,12 +285,12 @@ export function App() {
   }> = [
     { key: 'dashboard', label: 'ภาพรวม', Icon: LayoutDashboard },
     { key: 'search', label: 'ค้นหา & จัดอันดับ', Icon: Search },
-    { key: 'routes', label: 'แผนที่ 5 เส้นทาง', Icon: Map },
-    { key: 'ingest', label: 'AI แยกประกาศ', Icon: FilePlus2 },
+    { key: 'routes', label: 'เส้นทางและแผนที่', Icon: Map },
+    { key: 'ingest', label: 'แหล่งประกาศสด', Icon: Rss },
     {
       key: 'tracker',
-      label: 'ติดตาม & แจ้งเตือน',
-      Icon: Bell,
+      label: 'ติดตาม / ปฏิทิน',
+      Icon: CalendarDays,
       badge: dashboard?.summary.unreadNotifications || undefined,
     },
   ];
@@ -332,7 +375,7 @@ export function App() {
             </span>
           </div>
           <span className="text-xs font-medium text-fg-muted">
-            AI Job &amp; Smart Transit
+            หางานและวางแผนเดินทาง
           </span>
         </header>
 
@@ -353,6 +396,46 @@ export function App() {
           )}
 
           {/* Global User Origin & PDPA Consent Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+            <div>
+              <h1 className="font-heading text-xl font-medium text-fg">
+                {{ dashboard: 'ภาพรวม', search: 'ค้นหางาน', routes: 'เส้นทางไปทำงาน', ingest: 'แหล่งประกาศสด', tracker: 'ติดตามและตารางงาน' }[activeTab]}
+              </h1>
+              <p className="mt-1 text-sm text-fg-muted">
+                ดูประกาศตามแหล่งต้นทางและเส้นทางจากพิกัดที่ระบุ
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {googleAuth?.signedIn ? (
+                <>
+                  <span className="max-w-48 truncate text-sm text-fg-muted">
+                    {googleAuth.displayName ?? googleAuth.email}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.signOutGoogle();
+                      await loadAll();
+                      showToast('ออกจาก Google แล้ว');
+                    }}
+                    className="min-h-10 cursor-pointer rounded-lg border border-line px-3 text-sm text-fg transition-colors hover:bg-well"
+                  >
+                    ออกจากระบบ
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!googleAuth?.oauthConfigured}
+                  onClick={() => { window.location.assign(googleSignInUrl); }}
+                  title={googleAuth?.oauthConfigured ? 'เข้าสู่ระบบและเชื่อม Google Calendar' : 'ต้องตั้งค่า Google OAuth ก่อน'}
+                  className="min-h-10 cursor-pointer rounded-lg border border-line px-3 text-sm text-fg transition-colors hover:bg-well disabled:cursor-not-allowed disabled:text-fg-muted"
+                >
+                  {googleAuth?.oauthConfigured ? 'เข้าสู่ระบบด้วย Google' : 'Google ยังไม่ตั้งค่า'}
+                </button>
+              )}
+            </div>
+          </div>
           <LocationConsentBar
             user={dashboard?.user ?? null}
             stations={stations}
@@ -360,16 +443,32 @@ export function App() {
             isUpdating={isBusy}
           />
 
-          {isInitialLoading || !dashboard ? (
+          {isInitialLoading ? (
             <div className="rounded-2xl border border-line bg-card p-12 text-center text-sm font-medium text-fg-muted">
-              กำลังโหลดข้อมูลประกาศงานและคำนวณเส้นทางกรุงเทพฯ...
+              กำลังโหลดข้อมูลประกาศและเส้นทาง...
             </div>
+          ) : googleAuth?.oauthConfigured && !googleAuth.signedIn ? (
+            <section className="rounded-2xl border border-line bg-card p-8 sm:p-10">
+              <p className="text-sm text-fg-muted">บัญชี RouteMind</p>
+              <h2 className="mt-2 font-heading text-2xl font-medium text-fg">เข้าสู่ระบบเพื่อดูงานและเชื่อมปฏิทิน</h2>
+              <p className="mt-3 max-w-xl text-sm leading-6 text-fg-muted">
+                เมื่อเข้าสู่ระบบด้วย Google ข้อมูลติดตามงานและวันทำงานจะผูกกับบัญชีของคุณ
+              </p>
+              <a href={googleSignInUrl} className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-ink transition-colors hover:bg-accent/90">
+                เข้าสู่ระบบด้วย Google
+              </a>
+            </section>
+          ) : !dashboard ? (
+            <section className="rounded-2xl border border-line bg-card p-8 text-sm text-fg-muted">
+              เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ ลองโหลดหน้าใหม่อีกครั้ง
+            </section>
           ) : (
             <>
               {activeTab === 'dashboard' && (
                 <DashboardView
                   summary={dashboard.summary}
                   topRecommendations={dashboard.topRecommendations}
+                  jobFeed={dashboard.jobFeed}
                   onOpenJobDetail={(jobId) => {
                     setSelectedJobId(jobId);
                     setActiveTab('search');
@@ -411,17 +510,27 @@ export function App() {
                   onPickOriginOnMap={handlePickOriginOnMap}
                 />
               )}
+              {activeTab === 'routes' && !dashboard.user.homeLocation && (
+                <section className="rounded-xl border border-line bg-card p-6">
+                  <h2 className="font-heading text-lg font-medium text-fg">ตั้งจุดเริ่มต้นก่อนดูเส้นทาง</h2>
+                  <p className="mt-2 max-w-2xl text-sm text-fg-muted">
+                    เลือกสถานีหรือใช้ GPS ด้านบน ระบบจะใช้พิกัดนั้นหาสถานีรถไฟฟ้าที่ใกล้ที่สุดและคำนวณเส้นทาง
+                  </p>
+                </section>
+              )}
 
               {activeTab === 'ingest' && (
-                <IngestJobView
-                  onIngestSuccess={async (newJobId) => {
-                    await loadAll();
-                    setSelectedJobId(newJobId);
-                  }}
+                <JobFeedView
+                  configured={dashboard.jobFeed.configured}
+                  lastSyncedAt={dashboard.jobFeed.lastSyncedAt}
+                  syncIntervalMinutes={dashboard.jobFeed.syncIntervalMinutes}
+                  isBusy={isBusy}
+                  onSync={() => void handleRunAgentScan()}
                 />
               )}
 
               {activeTab === 'tracker' && (
+                <div className="space-y-6">
                 <TrackerAlertsView
                   savedJobs={dashboard.allEvaluations.filter((e) => e.isSaved)}
                   applications={applications}
@@ -442,6 +551,13 @@ export function App() {
                     setActiveTab('search');
                   }}
                 />
+                <CalendarScheduleView
+                  evaluations={evaluations}
+                  events={calendarEvents}
+                  calendarConnected={googleAuth?.calendarConnected ?? false}
+                  onReload={loadAll}
+                />
+                </div>
               )}
             </>
           )}

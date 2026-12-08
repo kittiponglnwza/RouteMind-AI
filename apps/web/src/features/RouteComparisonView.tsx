@@ -31,18 +31,21 @@ export function RouteComparisonView({
   onSelectJob: (jobId: string) => void;
   onPickOriginOnMap: (lat: number, lng: number) => void;
 }) {
+  const routeableEvaluations = evaluations.filter(
+    (evaluation) => evaluation.job.location?.nearestStationCode && evaluation.routePlan?.options.length
+  );
   const activeEval =
-    evaluations.find((e) => e.job.id === selectedJobId) ??
-    evaluations.find((e) => e.job.employmentType !== 'online' && Boolean(e.job.location)) ??
-    evaluations[0] ??
+    routeableEvaluations.find((e) => e.job.id === selectedJobId) ??
+    routeableEvaluations[0] ??
     null;
   const plan = activeEval?.routePlan ?? null;
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
 
   const activeOption: RouteOptionRecord | null =
     plan?.options.find((o) => o.id === selectedOptionId) ??
+    plan?.options.find((o) => o.mode === 'bts') ??
+    plan?.options.find((o) => o.mode === 'mrt') ??
     plan?.options.find((o) => o.id === plan.recommendedOptionId) ??
-    plan?.options[0] ??
     null;
 
   return (
@@ -50,8 +53,8 @@ export function RouteComparisonView({
       {/* Job Selector Header */}
       <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-card p-4 shadow-sm sm:flex-row sm:items-center">
         <div>
-          <span className="text-xs font-semibold uppercase text-fg-muted">
-            เปรียบเทียบเส้นทางและค่าเดินทางไปสถานที่ทำงาน (5 รูปแบบ)
+          <span className="text-xs font-medium text-fg-muted">
+            เส้นทางรถไฟฟ้าจากตำแหน่งที่เลือก
           </span>
           <h2 className="font-heading text-lg font-bold text-fg">
             {activeEval ? activeEval.job.title : 'เลือกตำแหน่งงานเพื่อดูเส้นทาง'}
@@ -78,7 +81,8 @@ export function RouteComparisonView({
             }}
             className="mt-1 min-h-[42px] w-full cursor-pointer rounded-lg border border-line bg-well px-3 py-2 text-sm font-semibold text-fg"
           >
-            {evaluations.map((ev) => (
+            {routeableEvaluations.length === 0 && <option value="">ไม่มีงานที่มีพิกัดสถานีให้วางเส้นทาง</option>}
+            {routeableEvaluations.map((ev) => (
               <option key={ev.job.id} value={ev.job.id}>
                 [{Math.round(ev.totalWeightedScore)} คะแนน] {ev.job.title} (
                 {ev.job.locationText ?? 'ไม่ระบุ'})
@@ -93,6 +97,7 @@ export function RouteComparisonView({
         origin={origin}
         evaluations={evaluations}
         selectedJobId={activeEval?.job.id ?? null}
+        selectedRouteOption={activeOption}
         onSelectJob={(id) => {
           onSelectJob(id);
           setSelectedOptionId(null);
@@ -100,22 +105,24 @@ export function RouteComparisonView({
         onPickOriginOnMap={onPickOriginOnMap}
       />
 
-      {/* 5-Mode Side-by-Side Comparison Cards & Table (README §3.5 & §7.4) */}
+      {routeableEvaluations.length === 0 && (
+        <section className="border-y border-line py-8">
+          <h3 className="font-medium text-fg">ยังวางเส้นทางรถไฟฟ้าไม่ได้</h3>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-fg-muted">
+            ต้องมีจุดเริ่มต้นที่เลือกไว้ และประกาศงานที่ระบุพิกัดซึ่งเชื่อมกับสถานีในโครงข่าย ระบบจะซ่อนเส้นทางเมื่อระบุตำแหน่งหรือสถานีไม่ได้
+          </p>
+        </section>
+      )}
+
       {activeEval && plan && (
         <section className="space-y-4 rounded-2xl border border-line bg-card p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-heading text-base font-bold text-fg">
-                ตารางเปรียบเทียบวิธีเดินทางและรายได้สุทธิคงเหลือ
+              <h3 className="font-heading text-base font-medium text-fg">
+                BTS และ MRT ที่เชื่อมต่อได้จากพิกัดนี้
               </h3>
-              <p className="text-xs text-fg-muted">
-                แหล่งข้อมูลเส้นทาง:{' '}
-                <strong>
-                  {plan.providerSource === 'google_routes_api'
-                    ? 'Google Maps Routes API + Bangkok Fare Engine'
-                    : 'Bangkok Multi-Modal Transit Engine'}
-                </strong>{' '}
-                | คำนวณเมื่อ: {new Date(plan.calculatedAt).toLocaleString('th-TH')}
+              <p className="text-xs leading-5 text-fg-muted">
+                เส้นทึบแสดงลำดับสถานีจากโครงข่ายในระบบ เส้นประเป็นช่วงต่อจากจุดเริ่มต้นหรือไปที่ทำงาน เวลาและค่าโดยสารเป็นค่าประมาณ ไม่ใช่ข้อมูลรถหรือการจราจรสด
               </p>
             </div>
           </div>
@@ -125,13 +132,13 @@ export function RouteComparisonView({
               <thead>
                 <tr className="border-b border-line bg-well text-xs font-bold text-fg">
                   <th className="px-3 py-2.5">รูปแบบเดินทาง</th>
-                  <th className="px-3 py-2.5">ต้นทาง → ปลายทาง</th>
-                  <th className="px-3 py-2.5">เวลา (ขาเดียว)</th>
+                  <th className="px-3 py-2.5">สถานีต้นทาง → ปลายทาง</th>
+                  <th className="px-3 py-2.5">เวลาโดยประมาณ</th>
                   <th className="px-3 py-2.5">เปลี่ยนสาย</th>
-                  <th className="px-3 py-2.5">ค่าโดยสารไป-กลับ</th>
-                  <th className="px-3 py-2.5">รายได้สุทธิ / วัน</th>
-                  <th className="px-3 py-2.5">รายได้ / ชม.จริง</th>
-                  <th className="px-3 py-2.5">การดำเนินการ</th>
+                  <th className="px-3 py-2.5">ค่าโดยสารไป-กลับโดยประมาณ</th>
+                  <th className="px-3 py-2.5">รายได้หลังหักค่าเดินทางโดยประมาณ</th>
+                  <th className="px-3 py-2.5">รายได้ / ชม.โดยประมาณ</th>
+                  <th className="px-3 py-2.5">รายละเอียด</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -239,7 +246,6 @@ export function RouteComparisonView({
               </tbody>
             </table>
           </div>
-
           {/* Step-by-Step Timeline for Selected Option */}
           {activeOption && (
             <div className="rounded-xl border border-line bg-well p-4">

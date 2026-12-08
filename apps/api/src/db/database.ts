@@ -42,6 +42,7 @@ export function createDatabase(dbFilePath = ':memory:'): DatabaseSyncType {
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE NOT NULL,
       display_name TEXT NOT NULL,
+      google_sub TEXT UNIQUE,
       home_location_id TEXT REFERENCES locations(id) ON DELETE SET NULL,
       gps_consent_granted INTEGER NOT NULL DEFAULT 0,
       gps_consent_at TEXT,
@@ -102,6 +103,7 @@ export function createDatabase(dbFilePath = ':memory:'): DatabaseSyncType {
       scam_flags_json TEXT NOT NULL DEFAULT '[]',
       verification_status TEXT NOT NULL DEFAULT 'verified',
       posted_at TEXT,
+      feed_last_seen_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -191,7 +193,44 @@ export function createDatabase(dbFilePath = ':memory:'): DatabaseSyncType {
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'work_shift',
+      work_date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      location_text TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      google_event_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_calendar_events_user_date
+      ON calendar_events(user_id, work_date, start_time);
+
+    CREATE TABLE IF NOT EXISTS app_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    );
   `);
+
+  const userColumns = new Set(
+    (db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((column) => column.name)
+  );
+  if (!userColumns.has('google_sub')) {
+    db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
+
+  const jobColumns = new Set(
+    (db.prepare('PRAGMA table_info(jobs)').all() as Array<{ name: string }>).map((column) => column.name)
+  );
+  if (!jobColumns.has('feed_last_seen_at')) {
+    db.exec('ALTER TABLE jobs ADD COLUMN feed_last_seen_at TEXT');
+  }
 
   return db;
 }
